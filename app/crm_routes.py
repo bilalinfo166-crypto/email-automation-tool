@@ -64,7 +64,7 @@ def upload_domains(data: DomainsIn, db: Session = Depends(get_db)):
         d = raw.strip().lower().replace("www.", "")
         if not d:
             continue
-        if not db.query(Domain).filter(Domain.domain == d).first():
+        if not db.query(Domain).filter(Domain.domain == d, Domain.mode == data.mode).first():
             db.add(Domain(domain=d, mode=data.mode))
             added += 1
     db.commit()
@@ -86,7 +86,7 @@ def run_scrape(mode: str = "vendor", limit: int = 50, db: Session = Depends(get_
             email = c["email"]
             if compliance.is_suppressed(db, email):
                 continue
-            if db.query(Contact).filter(Contact.email == email).first():
+            if db.query(Contact).filter(Contact.email == email, Contact.mode == dom.mode).first():
                 continue  # dedup
             db.add(Contact(email=email, domain=c["domain"], mode=dom.mode,
                            source_url=c["source_url"],
@@ -478,11 +478,14 @@ def copy_senders_to_mode(from_mode: str = "client", to_mode: str = "blog",
 
 
 @router.post("/senders/warmup-toggle")
-def sender_warmup_toggle(email: str = "", enabled: bool = True,
+def sender_warmup_toggle(email: str = "", enabled: bool = True, mode: str = "",
                          db: Session = Depends(get_db)):
-    """Turn warmup on/off for a single sender."""
+    """Turn warmup on/off for a single sender (mode-scoped)."""
     from .database import Sender
-    s = db.query(Sender).filter(Sender.email == email).first()
+    q = db.query(Sender).filter(Sender.email == email)
+    if mode:
+        q = q.filter(Sender.mode == mode)
+    s = q.first()
     if not s:
         raise HTTPException(404, "sender not found")
     s.warmup = enabled
@@ -691,8 +694,11 @@ def _compliance_dashboard_impl(mode, db):
     total_scraped_emails = sum(j.emails_found for j in scraper_jobs_all)
     total_domains_scraped = sum(j.total for j in scraper_jobs_all)
 
-    # per-sender stats
-    senders = db.query(Sender).all()
+    # per-sender stats (mode-scoped: services never mix)
+    sq = db.query(Sender)
+    if mode:
+        sq = sq.filter(Sender.mode == mode)
+    senders = sq.all()
     sender_stats = []
     for s in senders:
         sender_sent = db.query(EventLog).filter(EventLog.sender_id == s.id, EventLog.type == "sent").count()
@@ -728,6 +734,68 @@ def _compliance_dashboard_impl(mode, db):
     }
 
 
+@router.get("/home-summary")
+def home_summary(mode: str = "", db: Session = Depends(get_db)):
+    """Home page: today's real numbers, alerts, recent replies, 7-day series.
+    Everything comes from the database; empty data returns zeros/empty lists."""
+    from datetime import datetime as _dt, timedelta as _td
+    from .crm_models import OutreachEntry, Deal
+    from .database import Sender
+    mode = mode or "vendor"
+    now = _dt.utcnow()
+    today = now.date()
+    day_start = _dt(today.year, today.month, today.day)
+    oq = db.query(OutreachEntry).filter(OutreachEntry.mode == mode)
+    sent_today = oq.filter(OutreachEntry.sent_at >= day_start).count()
+    replies_today = oq.filter(OutreachEntry.replied_at >= day_start).count()
+    bounced_today = oq.filter(OutreachEntry.status == "bounced",
+                              OutreachEntry.sent_at >= day_start).count()
+    deals_today = db.query(Deal).filter(
+        Deal.mode == mode,
+        ((Deal.deal_date >= day_start) | (Deal.created_at >= day_start))).count()
+    deals_total = db.query(Deal).filter(Deal.mode == mode).count()
+    senders = db.query(Sender).filter(Sender.mode == mode).all()
+    health = round(sum(s.health or 0 for s in senders) / len(senders)) if senders else 0
+    alerts = []
+    for s in senders:
+        if s.status == "paused":
+            alerts.append({"level": "warn", "text": f"Sender paused hai: {s.email}"})
+        elif s.status in ("auth_failed", "verifying"):
+            alerts.append({"level": "bad", "text": f"Sender login masla ({s.status}): {s.email}"})
+        elif (s.health or 0) < 40:
+            alerts.append({"level": "warn", "text": f"Sender health kam hai ({s.health}): {s.email}"})
+    sent_all = oq.filter(OutreachEntry.sent_at.isnot(None)).count()
+    bounced_all = oq.filter(OutreachEntry.status == "bounced").count()
+    if sent_all >= 20 and bounced_all / sent_all > 0.05:
+        alerts.append({"level": "bad",
+                       "text": f"Bounce rate zyada hai: {round(bounced_all/sent_all*100,1)}% ({bounced_all}/{sent_all})"})
+    if replies_today:
+        alerts.append({"level": "good", "text": f"Aaj {replies_today} naye replies aaye hain"})
+    if not senders:
+        alerts.append({"level": "warn", "text": "Koi sender connect nahi hai — pehle sender add karo"})
+    recent = (oq.filter(OutreachEntry.replied_at.isnot(None))
+              .order_by(OutreachEntry.replied_at.desc()).limit(8).all())
+    recent_replies = [{"email": r.email, "domain": r.domain or "",
+                       "sender": r.sender_email or "",
+                       "replied_at": r.replied_at.isoformat() if r.replied_at else "",
+                       "deal_stage": r.deal_stage or ""} for r in recent]
+    series = []
+    for i in range(6, -1, -1):
+        d = today - _td(days=i)
+        ds = _dt(d.year, d.month, d.day); de = ds + _td(days=1)
+        series.append({
+            "day": d.strftime("%a"), "date": d.isoformat(),
+            "sent": oq.filter(OutreachEntry.sent_at >= ds, OutreachEntry.sent_at < de).count(),
+            "replied": oq.filter(OutreachEntry.replied_at >= ds, OutreachEntry.replied_at < de).count(),
+        })
+    return {"mode": mode, "sent_today": sent_today, "replies_today": replies_today,
+            "deals_today": deals_today, "deals_total": deals_total,
+            "bounced_today": bounced_today, "sender_health": health,
+            "senders_total": len(senders),
+            "senders_active": sum(1 for s in senders if s.status not in ("paused", "auth_failed")),
+            "pending": oq.filter(OutreachEntry.status == "pending").count(),
+            "alerts": alerts[:8], "recent_replies": recent_replies, "series_7d": series}
+
 @router.get("/stats/scraper-history")
 def scraper_history(mode: str = "", db: Session = Depends(get_db)):
     """All scraper jobs with their results — for the expandable stats view."""
@@ -751,11 +819,14 @@ def scraper_history(mode: str = "", db: Session = Depends(get_db)):
 
 
 @router.get("/stats/sender-history")
-def sender_history(db: Session = Depends(get_db)):
+def sender_history(mode: str = "", db: Session = Depends(get_db)):
     """Per-sender detailed send log — for expandable sender stats."""
     from .crm_models import EventLog
     from .database import Sender
-    senders = db.query(Sender).all()
+    q = db.query(Sender)
+    if mode:
+        q = q.filter(Sender.mode == mode)
+    senders = q.all()
     out = []
     for s in senders:
         events = (db.query(EventLog).filter(EventLog.sender_id == s.id)
