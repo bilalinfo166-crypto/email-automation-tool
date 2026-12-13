@@ -15,14 +15,14 @@ from bs4 import BeautifulSoup
 
 urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 
-DOMAIN_BUDGET = 11    # max seconds per domain. Most sites that have a public
+DOMAIN_BUDGET = 25    # max seconds per domain. Most sites that have a public
                       # email give it up on the homepage or /contact within a
                       # few seconds; sites that burn the full budget almost
                       # never have one. Lowering 18->11 roughly doubles
                       # throughput on big lists at a tiny cost in coverage.
-PAGE_TIMEOUT = 5      # homepage timeout
-PAGE_TIMEOUT_QUICK = 3  # subsequent pages
-MAX_PAGES = 6         # check pages when email not found (was 9 — the last few
+PAGE_TIMEOUT = 8      # homepage timeout
+PAGE_TIMEOUT_QUICK = 5  # subsequent pages
+MAX_PAGES = 12         # check pages when email not found (was 9 — the last few
                       # rarely add an email but cost real time per domain)
 UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
 
@@ -685,6 +685,8 @@ def extract_domain(domain, mode="vendor"):
     if not home and not done(): home=_get("http://"+root, min(PAGE_TIMEOUT, budget()))
     if not home and not done(): home=_get("https://www."+root, min(PAGE_TIMEOUT, budget()))
     if not home and not done(): home=_get("http://www."+root, min(PAGE_TIMEOUT, budget()))
+    if not home and not done():
+        home=_get(base, min(PAGE_TIMEOUT, budget()))  # retry round: slow sites
     if not home:
         return {"domain":root,"contacts":[],"status":"site not reachable",
                 "vendor_signals":{},"client_category":"","elapsed":round(time.time()-start,1)}
@@ -706,7 +708,7 @@ def extract_domain(domain, mode="vendor"):
             p=urlparse(u).path.lower()
             if any(k in p for k in ["contact","about","privacy","legal","terms"]) and u not in p1: p1.append(u)
 
-        for pg in p1[:8]:
+        for pg in p1[:10]:
             if done(): break
             h=_get(pg, min(PAGE_TIMEOUT_QUICK, budget()))
             if h:
@@ -714,13 +716,12 @@ def extract_domain(domain, mode="vendor"):
                 new=_extract(h)
                 for e in new:
                     if e not in source: source[e]=pg
-                emails|=new
-                if emails: break  # EMAIL FOUND → STOP, move to next domain
+                emails|=new  # keep checking contact pages: first email may be stale/wrong
 
     # 2.5) STILL no email? Ask robots.txt + sitemap where the contact page is.
     # This catches sites whose contact/about page isn't at a guessable path.
     # Only runs when we haven't found anything yet, so fast hits stay fast.
-    if not emails and not done():
+    if not any(e.partition("@")[2]==root or e.partition("@")[2].endswith("."+root) for e in emails) and not done():
         sm_pages = _sitemap_urls(base, root, _get, budget, max_urls=6)
         for pg in sm_pages:
             if done(): break
@@ -732,10 +733,9 @@ def extract_domain(domain, mode="vendor"):
                 for e in new:
                     if e not in source: source[e]=pg
                 emails|=new
-                if emails: break  # EMAIL FOUND → STOP
 
     # 3) If STILL no email, try P2 pages — DON'T give up, use remaining budget
-    if not emails and not done():
+    if not any(e.partition("@")[2]==root or e.partition("@")[2].endswith("."+root) for e in emails) and not done():
         p2=[]
         for path in P2_PATHS:
             u=base+path
@@ -753,7 +753,6 @@ def extract_domain(domain, mode="vendor"):
                 for e in new:
                     if e not in source: source[e]=pg
                 emails|=new
-                if emails: break  # EMAIL FOUND → STOP
 
     # Vendor signals (lightweight — just checks loaded page URLs)
     vs=_sigs(loaded, home, base) if mode=="vendor" else {}
@@ -764,6 +763,15 @@ def extract_domain(domain, mode="vendor"):
         cat, cat_confidence = _classify_site(home, base)
 
     # Build contacts
+    # Drop junk: addresses where the site domain is glued in front of another
+    # TLD (info@uplyncio.com.7.data), and cross-domain non-free addresses that
+    # are not role inboxes from a contact page (random third-party emails).
+    emails={e for e in emails
+            if not e.partition("@")[2].startswith(root+".")
+            and (e.partition("@")[2]==root
+                 or e.partition("@")[2].endswith("."+root)
+                 or e.partition("@")[2] in FREE
+                 or any(e.partition("@")[0].startswith(r) for r in ROLE_PFX))}
     contacts=[]
     for e in sorted(emails):
         l,_,d=e.partition("@")
