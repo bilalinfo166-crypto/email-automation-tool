@@ -43,7 +43,7 @@ adapter = requests.adapters.HTTPAdapter(pool_connections=120, pool_maxsize=120, 
 _s.mount("https://", adapter)
 _s.mount("http://", adapter)
 
-EMAIL_RE = re.compile(r"[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,10}")
+EMAIL_RE = re.compile(r"[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,24}")
 
 ROLE_PFX = ["info","contact","sales","hello","support","office","admin","enquiry",
             "help","team","mail","marketing","editor","editorial","press","media",
@@ -88,6 +88,11 @@ VALID_TLDS = {
     "co.nz","com.br","com.mx","co.jp","or.jp","ne.jp","gov.uk","ac.uk","org.uk",
     "io","one","ltd","llc","inc","company","enterprises","solutions","services",
     "consulting","expert","guru","ninja","rocks","cool","zone","network","systems",
+    "photography","construction","museum","restaurant","cafe","partners","clinic",
+    "health","care","dental","law","legal","finance","financial","insurance","realestate",
+    "properties","homes","house","builders","cleaning","plumbing","roofing","fitness",
+    "salon","beauty","fashion","jewelry","travel","tours","hotel","hotels","education",
+    "school","academy","training","courses","marketing","advertising","ventures","capital",
     "finance","money","market","marketing","business","careers","jobs","academy",
     "education","school","university","institute","center","care","health","fit",
     "coach","fitness","travel","tours","holiday","estate","realty","homes","house",
@@ -262,8 +267,7 @@ def _extract(html_text):
     # (email@site.com, me@brand.com, name@corp.com). Placeholder detection relies on
     # domain (example.com etc.) + JUNK_RE instead, so real emails are never wrongly skipped.
     PLACEHOLDER_LOCALS = {"exemple","yourname","youremail","johndoe","janedoe",
-                          "firstname","lastname","dummy","placeholder","undefined",
-                          "email","e-mail","address","user","username"}
+                          "firstname","lastname","dummy","placeholder","undefined"}
     clean=set()
     # A "domain" that ends in a file/image extension isn't a real domain — these
     # come from filenames like 08.28.53@2x.jpeg being mistaken for an address.
@@ -278,13 +282,13 @@ def _extract(html_text):
         if ".." in dom or ".." in local: continue
         if len(local)>40 or len(dom)>40: continue
         tld=dom.rsplit(".",1)[-1]
-        if len(tld)>10 or len(tld)<2: continue  # generous TLD length
+        if len(tld)>24 or len(tld)<2: continue  # .photography/.construction bhi asal hain
         if tld in FILE_EXT_TLDS: continue  # reject image/file "emails"
         # Reject local parts that look like a timestamp / filename fragment, e.g.
         # "08.28.53" from screenshot names, not a real inbox.
         if re.match(r'^\d{1,2}[.\-]\d{1,2}[.\-]\d{1,2}', local): continue
         if re.match(r'^\d+x\d*$', local): continue   # "2x", "1024x768"
-        if not re.match(r'^[a-z0-9][a-z0-9.\-]*\.[a-z]{2,10}$',dom): continue
+        if not re.match(r'^[a-z0-9][a-z0-9.\-]*\.[a-z]{2,24}$',dom): continue
         # REAL TLD CHECK — reject fake TLDs like .davis .can .inte .con
         if not _valid_tld(dom): continue
         # Reject all-numeric domain part (337-216-4423.inte)
@@ -701,12 +705,12 @@ def extract_domain(domain, mode="vendor"):
     # 2) Try P1 pages (contact, about, privacy) — ALL discovered + guessed
     if not done():
         p1=[]
-        for path in P1_PATHS:
-            u=base+path
-            if u not in p1: p1.append(u)
         for u in discovered:
             p=urlparse(u).path.lower()
             if any(k in p for k in ["contact","about","privacy","legal","terms"]) and u not in p1: p1.append(u)
+        for path in P1_PATHS:
+            u=base+path
+            if u not in p1: p1.append(u)
 
         for pg in p1[:10]:
             if done(): break
@@ -737,12 +741,12 @@ def extract_domain(domain, mode="vendor"):
     # 3) If STILL no email, try P2 pages — DON'T give up, use remaining budget
     if not any(e.partition("@")[2]==root or e.partition("@")[2].endswith("."+root) for e in emails) and not done():
         p2=[]
-        for path in P2_PATHS:
-            u=base+path
-            if u not in p2: p2.append(u)
         for u in discovered:
             p=urlparse(u).path.lower()
             if any(k in p for k in ["blog","advertise","write","guest","team","support","terms","legal"]) and u not in p2: p2.append(u)
+        for path in P2_PATHS:
+            u=base+path
+            if u not in p2: p2.append(u)
 
         for pg in p2[:MAX_PAGES-len(loaded)]:
             if done(): break
@@ -771,15 +775,33 @@ def extract_domain(domain, mode="vendor"):
             and (e.partition("@")[2]==root
                  or e.partition("@")[2].endswith("."+root)
                  or e.partition("@")[2] in FREE
-                 or any(e.partition("@")[0].startswith(r) for r in ROLE_PFX))}
+                 or any(e.partition("@")[0]==r or e.partition("@")[0].startswith(r+".") or e.partition("@")[0].startswith(r+"-") or e.partition("@")[0].startswith(r+"_") for r in ROLE_PFX))}
     contacts=[]
+    _mx_cache={}
+    def _mx_ok(dom):
+        if dom in _mx_cache: return _mx_cache[dom]
+        ok=True
+        try:
+            import dns.resolver
+            ans=dns.resolver.resolve(dom,"MX",lifetime=4)
+            ok=len(ans)>0
+        except Exception:
+            # DNS fail/timeout par email phenkna nahi — unknown ko ok rakho,
+            # sirf pakka NXDOMAIN/no-MX par False. Resolver exception types
+            # alag alag hain, naam se pehchano.
+            import sys
+            exc=sys.exc_info()[1]
+            if type(exc).__name__ in ("NXDOMAIN","NoAnswer"):
+                ok=False
+        _mx_cache[dom]=ok
+        return ok
     for e in sorted(emails):
         l,_,d=e.partition("@")
         dm=(d==root or d.endswith("."+root))
         s=source.get(e,base)
         contacts.append({"email":e,"domain":root,"source_url":s,
             "role_based":any(l.startswith(p) for p in ROLE_PFX),
-            "mx_ok":True,"email_type":"free_provider_email" if d in FREE else "domain_email" if dm else "cross_domain_email",
+            "mx_ok":_mx_ok(d),"email_type":"free_provider_email" if d in FREE else "domain_email" if dm else "cross_domain_email",
             "confidence":_conf(s),"domain_match":dm})
 
     # Smart sort
