@@ -1117,6 +1117,23 @@
 .home-bar .c2{width:14px;background:#2B4BF2;border-radius:5px 5px 0 0;min-height:3px}
 .home-bar .d{font-size:11px;color:var(--muted)}
 .home-bar .n{font-size:11px;font-weight:700}
+
+/* ===== APP HOME (landing = asal home) ===== */
+.landing .hero,.landing .logos,.landing #howsec,.landing .showcase,.landing #featsec,.landing .lfoot{display:none!important}
+.landing .sec{display:none}
+.landing #modesSec{display:block;padding:28px 0 60px;background:transparent}
+.app-home{max-width:1140px;margin:0 auto;padding:44px 26px 8px;text-align:center}
+.app-home .badge2{display:inline-block;background:#e9f9f0;color:#14532d;font-weight:700;font-size:13px;padding:7px 14px;border-radius:999px}
+.app-home h1{font-size:44px;line-height:1.08;letter-spacing:-.03em;margin:18px auto 12px;max-width:820px;color:#0c1524}
+.app-home h1 .g{color:#17b26a}
+.app-home p{color:#4a5b6b;font-size:17px;max-width:680px;margin:0 auto;line-height:1.6}
+.app-home .home-points{display:flex;gap:10px;justify-content:center;flex-wrap:wrap;margin-top:20px}
+.app-home .home-points span{background:#fff;border:1px solid #e2e8f0;border-radius:999px;padding:8px 14px;font-size:13px;font-weight:700;color:#14532d}
+.landing{background:linear-gradient(180deg,#eefaf2 0,#fff 420px)}
+.landing .mode-card{border:2px solid #e2e8f0;box-shadow:0 14px 34px -22px rgba(12,21,36,.35)}
+.landing .mode-card:hover{border-color:#17b26a;transform:translateY(-3px)}
+.landing .mode-card{transition:.18s}
+@media(max-width:700px){.app-home h1{font-size:32px}.app-home{padding-top:28px}}
 </style>
 </head>
 <body>
@@ -1134,6 +1151,13 @@
       <button class="lbtn primary" onclick="openAuth('signup')">Sign up free</button>
     </div>
   </header>
+
+  <section class="app-home">
+    <span class="badge2">WarmWire &mdash; tumhara outreach control room</span>
+    <h1>Aaj ka kaam <span class="g">yahan se</span> shuru karo</h1>
+    <p>Apni service chuno. Har service ka data, scraper aur campaigns bilkul alag hain &mdash; kuch mix nahi hoga. Dashboard mein aaj ka haal, alerts aur recent replies sabse pehle dikhenge.</p>
+    <div class="home-points"><span>Har service alag</span><span>Scraper rukta nahi</span><span>Warmup safe</span><span>Replies live</span></div>
+  </section>
 
   <div class="lwrap">
     <section class="hero">
@@ -1221,7 +1245,7 @@
 
   <section class="sec mint" id="modesSec">
     <div class="lwrap">
-      <div class="sec-h"><div class="eyebrow">Choose your use case</div><h2>Two ways to grow with WarmWire</h2><p>Pick how you want to work &mdash; your dashboard adapts to it. Switch anytime.</p></div>
+      <div class="sec-h"><div class="eyebrow">Apni service chuno</div><h2>Kaun si service chalani hai?</h2><p>Har service ka data bilkul alag hai. Ek par click karo, seedha usi ke dashboard par jaoge.</p></div>
       <div class="modes">
         <div class="mode-card">
           <div class="ic" style="background:#e9f9f0"><svg viewBox="0 0 24 24" fill="none" stroke="#17b26a" stroke-width="2"><path d="M10 13a5 5 0 007 0l3-3a5 5 0 00-7-7l-1 1M14 11a5 5 0 00-7 0l-3 3a5 5 0 007 7l1-1"/></svg></div>
