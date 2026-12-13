@@ -33,8 +33,22 @@ class Settings:
 settings = Settings()
 
 if not settings.FERNET_KEY:
-    raise RuntimeError(
-        "FERNET_KEY is missing. Generate one with:\n"
-        '  python -c "from cryptography.fernet import Fernet;print(Fernet.generate_key().decode())"\n'
-        "then add it to your .env file."
-    )
+    # Fresh copy (ZIP download) mein .env nahi hota — tool rukna nahi
+    # chahiye. Khud key bana kar .env mein save kar do taake agli dafa
+    # wahi key use ho aur saved sender passwords decrypt hote rahen.
+    # NOTE: purani database ho lekin .env kho gaya ho to nayi key purane
+    # encrypted passwords nahi khol sakegi — .env kabhi delete mat karo.
+    from pathlib import Path
+    from cryptography.fernet import Fernet
+    settings.FERNET_KEY = Fernet.generate_key().decode()
+    try:
+        env_path = Path(__file__).resolve().parent.parent / ".env"
+        existing = env_path.read_text(encoding="utf-8") if env_path.exists() else ""
+        if "FERNET_KEY=" not in existing:
+            with env_path.open("a", encoding="utf-8") as fh:
+                if existing and not existing.endswith("\n"):
+                    fh.write("\n")
+                fh.write(f"FERNET_KEY={settings.FERNET_KEY}\n")
+        print("[Config] .env mein FERNET_KEY khud bana kar save kar diya.")
+    except Exception as exc:
+        print(f"[Config] FERNET_KEY save nahi ho saka ({exc}); temporary key use ho rahi hai.")
