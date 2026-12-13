@@ -29,3 +29,13 @@ relabel.py
 scrcheck.py
 scrcheck2.py
 sdiag.py
+
+# merged from duplicate gitignore file (cleanup 2026-12-13)
+*.egg-info/
+dist/
+build/
+venv/
+.venv/
+*.swp
+*.swo
+desktop.ini
