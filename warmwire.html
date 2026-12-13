@@ -2640,7 +2640,13 @@ input:focus,select:focus,textarea:focus{outline:none;border-color:var(--sn-viole
                   <option value="5m">Last 5 months</option>
                   <option value="6m">Last 6 months</option>
                   <option value="1y">Last 1 year</option>
+                  <option value="custom">Exact dates (date se date tak)</option>
                 </select>
+                <div id="blogCustomDates" style="display:none;gap:8px;margin-top:8px">
+                  <label style="flex:1">From date<input type="date" id="blogDateFrom" style="width:100%;padding:9px;border:1.5px solid var(--line);border-radius:9px;font-family:inherit"></label>
+                  <label style="flex:1">To date<input type="date" id="blogDateTo" style="width:100%;padding:9px;border:1.5px solid var(--line);border-radius:9px;font-family:inherit"></label>
+                </div>
+                <span class="cc-hint">Exact dates chuno to sirf usi range ke articles aayenge, ek din bahar ka bhi nahi.</span>
               </div>
               <div class="cc-field">
                 <label>Autopilot</label>
@@ -4651,7 +4657,10 @@ function createBlogJob(startNow){
   _pendingBlog={
     name: document.getElementById('blogName').value||'',
     sites: sites,
-    timeRange: document.getElementById('blogTimeRange').value||'1m',
+    timeRange: (function(){var v=document.getElementById('blogTimeRange').value||'1m';
+      if(v==='custom'){var f=document.getElementById('blogDateFrom').value,t=document.getElementById('blogDateTo').value;
+        if(f&&t) return 'custom:'+f+':'+t;}
+      return v;})(),
     autopilot: document.getElementById('blogAutopilot').value==='true',
     startNow: !!startNow
   };
@@ -6188,6 +6197,14 @@ function wwFinder(btn,mode,text){
   fetch('/update/check',{method:'POST'}).then(check).catch(check);
   setInterval(check,5*60*1000);
 })();
+</script>
+<script>
+document.addEventListener('change',function(e){
+  if(e.target&&e.target.id==='blogTimeRange'){
+    var d=document.getElementById('blogCustomDates');
+    if(d) d.style.display=(e.target.value==='custom')?'flex':'none';
+  }
+});
 </script>
 </body>
 </html>
