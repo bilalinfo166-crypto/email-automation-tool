@@ -94,7 +94,10 @@ def start_watchdog(interval_seconds: int = 30, stall_seconds: int = 90):
                                       f"{done} — restarting worker.")
                                 _stop_flags[job.id] = True
                                 job.status = "queued"; db.commit()
-                        else:
+                        elif prev is None or prev[0] != done:
+                            # Sirf progress badalne par timestamp reset karo.
+                            # Pehle har cycle reset hota tha, is liye stall
+                            # detection kabhi fire hi nahi hoti thi.
                             _last_progress[job.id] = (done, now)
                 finally:
                     db.close()
@@ -579,15 +582,18 @@ def _run(job_id: int):
                         job.status = "stopped"; db.commit()
                         stopped = True
                         break
+                    # Workers ke paas apne socket timeouts hain; thora wait
+                    # karna hi sahi hai. Pehle ~26s par saari in-flight
+                    # domains bina try hue "failed" mark ho jati thi aur
+                    # refill wali domains bhi cancel ho jati thi — poori
+                    # list jal sakti thi. Ab sirf wohi domain chhoda jata
+                    # hai jo 3 minute se zyada atka ho, aur wo bhi retry
+                    # round mein dobara try hoga.
                     _slow_ticks = locals().get("_slow_ticks", 0) + 1
-                    if _slow_ticks * 2 >= scraper.DOMAIN_BUDGET + 4 and futures:
-                        # ~26s with zero completions → the whole batch of in-flight
-                        # workers is wedged (typically all stuck in a slow connect
-                        # phase at once). Release ALL of them, not just the oldest,
-                        # mark their domains timed-out, and refill the pool so it
-                        # can move on. Releasing one-at-a-time here left the other
-                        # 48 workers stuck and the job frozen.
+                    if _slow_ticks * 2 >= 180 and futures:
                         for stuck_fut in list(futures.keys()):
+                            if stuck_fut.done():
+                                continue
                             stuck_did = futures.pop(stuck_fut, None)
                             stuck_fut.cancel()
                             if stuck_did is not None:
@@ -603,11 +609,9 @@ def _run(job_id: int):
                         except Exception:
                             db.rollback()
                         _slow_ticks = 0
-                        # Refill the pool with fresh domains
                         for _ in range(workers):
                             if not _submit_next():
                                 break
-                        continue
                     continue
                 _slow_ticks = 0
 
@@ -674,16 +678,22 @@ def _run(job_id: int):
 
         db.refresh(job)
         if job.status != "stopped":
-            # Clean up: any domains still "pending" or "scraping" → mark as no_email
+            # Jo domains check hi nahi huin unhein "no_email" kehna jhoot
+            # hai. Unhein pending karke job dobara queue karo taake asal
+            # mein check hon; completed sirf tab jab sab check ho jayen.
             db.query(ScraperJobDomain).filter(
                 ScraperJobDomain.job_id == job_id,
-                ScraperJobDomain.status.in_(["pending","scraping"])
-            ).update({"status": "no_email"}, synchronize_session=False)
+                ScraperJobDomain.status == "scraping"
+            ).update({"status": "pending"}, synchronize_session=False)
+            _left = db.query(ScraperJobDomain).filter(
+                ScraperJobDomain.job_id == job_id,
+                ScraperJobDomain.status == "pending").count()
             job.done = db.query(ScraperJobDomain).filter(
                 ScraperJobDomain.job_id == job_id,
                 ScraperJobDomain.status.in_(["completed","failed","no_email"])).count()
             job.emails_found = db.query(ScraperResult).filter(ScraperResult.job_id == job_id).count()
-            job.status = "completed"; job.updated_at = datetime.utcnow(); db.commit()
+            job.status = "queued" if _left else "completed"
+            job.updated_at = datetime.utcnow(); db.commit()
         pool.shutdown(wait=False)
     except Exception as run_err:
         # Report it. Swallowing this silently made a crashed job look like a
@@ -751,7 +761,7 @@ def stop(db, job_id: int):
     # then mark the DB status. This makes Stop feel instant.
     _stop_flags[job_id] = True
     job = db.get(ScraperJob, job_id)
-    if job and job.status == "running":
+    if job and job.status in ("running", "queued", "preparing"):
         job.status = "stopped"; db.commit()
     return job
 
@@ -774,6 +784,26 @@ def resume(db, job_id: int):
         if job.status in ("stopped", "queued", "error"):
             _stop_flags.pop(job_id, None)
             job.status = "running"; db.commit()
+            # Purani thread wind-down mein ho sakti hai (Stop ke foran
+            # baad Resume). Wo exit ho jaye to nayi thread start karna
+            # lazmi hai, warna job "running" mein latka rehta hai.
+            def _revive_after(old=t):
+                old.join()
+                s = SessionLocal()
+                try:
+                    j = s.get(ScraperJob, job_id)
+                    if j and j.status == "running" and not _stop_flags.get(job_id):
+                        s.query(ScraperJobDomain).filter(
+                            ScraperJobDomain.job_id == job_id,
+                            ScraperJobDomain.status == "scraping"
+                        ).update({"status": "pending"}, synchronize_session=False)
+                        s.commit()
+                        start(job_id)
+                except Exception as e:
+                    print(f"[Resume] revive failed job #{job_id}: {e}")
+                finally:
+                    s.close()
+            threading.Thread(target=_revive_after, daemon=True).start()
         return job
 
     # Requeue any domains that were mid-scrape when the job died, otherwise
