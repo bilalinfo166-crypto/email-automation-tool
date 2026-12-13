@@ -15,6 +15,7 @@ from . import compliance
 from .crm_models import QueueItem, Contact, EventLog
 from .crm_routes import router as crm_router
 from .scraper_routes import router as scraper_router
+from .updater import router as update_router
 
 app = FastAPI(title="Warmwire API", version="0.1.0")
 
@@ -27,6 +28,7 @@ app.add_middleware(
 
 app.include_router(crm_router)
 app.include_router(scraper_router)
+app.include_router(update_router)
 
 
 @app.get("/", response_class=HTMLResponse)
@@ -223,6 +225,15 @@ def _startup():
         _sj.start_watchdog()
     except Exception as e:
         print(f"[Watchdog] Could not start: {e}")
+
+    # ---- Auto-update ----
+    # GitHub par naya version aaye to tool khud update ho jata hai
+    # (Auto ON ho to), warna dashboard mein banner aata hai.
+    try:
+        from . import updater
+        updater.start_background()
+    except Exception as e:
+        print(f"[Updater] Could not start: {e}")
 
 
 def _reset_daily(s: Sender):
