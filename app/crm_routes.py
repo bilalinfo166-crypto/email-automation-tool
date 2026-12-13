@@ -342,7 +342,7 @@ def outreach_add_list(mode: str = "vendor", data: dict = None,
                 .filter(OutreachEntry.mode == mode).all() if e.email}
     added = 0
     for r in rows:
-        email = (r.get("email") or "").strip()
+        email = (r.get("email") or "").strip().lower()
         if not email or "@" not in email or email.lower() in existing:
             continue
         entry = OutreachEntry(mode=mode, email=email,
@@ -1076,7 +1076,7 @@ def import_csv_to_outreach(mode: str = "client", db: Session = Depends(get_db)):
     added = 0
     with open(csv_path, 'r', encoding='utf-8-sig') as f:
         for row in csv.DictReader(f):
-            email = (row.get('Email') or '').strip()
+            email = (row.get('Email') or '').strip().lower()
             domain = (row.get('Domain') or '').strip()
             if not email or '@' not in email: continue
             exists = db.query(OutreachEntry).filter(OutreachEntry.email == email, OutreachEntry.mode == mode).first()
