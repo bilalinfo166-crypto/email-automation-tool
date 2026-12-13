@@ -588,16 +588,20 @@
   .ctaband p{opacity:.92;font-size:16px;margin:12px 0 24px;font-weight:500}
   .ctaband .lbtn{background:#fff;color:#0f9457;border-color:#fff}
   .ctaband .lbtn:hover{background:#eafff4}
-  .lfoot{background:#0e141d;color:#9aa7b4}
-  .lfoot .lwrap{padding:52px 26px 30px;display:grid;grid-template-columns:2fr 1fr 1fr 1fr;gap:26px}
-  .lfoot .logo{color:#fff;font-weight:800;font-size:19px;margin-bottom:12px;display:flex;align-items:center;gap:9px}
-  .lfoot .logo .mark{width:28px;height:28px;border-radius:8px;background:linear-gradient(135deg,#1ec87c,#12a866);display:grid;place-items:center}
+  .lfoot{background:#0e141d;color:#9aa7b4;margin-top:0}
+  .lfoot .lwrap{max-width:1120px;margin:0 auto;padding:34px 26px 22px;display:grid;grid-template-columns:1.7fr 1fr 1fr 1fr;gap:28px;align-items:start}
+  .lfoot .logo{color:#fff;font-weight:800;font-size:18px;margin-bottom:8px;display:flex;align-items:center;gap:9px}
+  .lfoot .logo .mark{width:27px;height:27px;border-radius:8px;background:linear-gradient(135deg,#1ec87c,#12a866);display:grid;place-items:center;flex:none}
   .lfoot .logo .mark svg{width:15px;height:15px}
-  .lfoot .desc{font-size:13.5px;line-height:1.6;max-width:300px}
-  .lfoot h5{color:#fff;font-size:13.5px;margin-bottom:13px;font-weight:700}
-  .lfoot a{display:block;color:#9aa7b4;text-decoration:none;font-size:13.5px;padding:5px 0;cursor:pointer}
-  .lfoot a:hover{color:#fff}
-  .lfoot .copy{border-top:1px solid #1b2530;padding:20px 26px;text-align:center;font-size:12.5px;color:#6c7a8b}
+  .lfoot .desc{font-size:13px;line-height:1.55;max-width:290px}
+  .lfoot .badges{display:flex;gap:7px;flex-wrap:wrap;margin-top:13px}
+  .lfoot .badges span{font-size:11.5px;font-weight:600;color:#c9d6e2;border:1px solid #243140;border-radius:999px;padding:4px 10px}
+  .lfoot h5{color:#fff;font-size:12px;letter-spacing:.08em;text-transform:uppercase;margin:3px 0 10px;font-weight:700}
+  .lfoot a{display:block;color:#9aa7b4;text-decoration:none;font-size:13.5px;line-height:1.35;padding:4px 0;cursor:pointer}
+  .lfoot a:hover{color:#2fd98a}
+  .lfoot .copy{max-width:1120px;margin:0 auto;border-top:1px solid #1b2530;padding:14px 26px;display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;font-size:12.5px;color:#6c7a8b}
+  @media (max-width:760px){.lfoot .lwrap{grid-template-columns:1fr 1fr;padding:28px 20px 18px;gap:22px 18px}.lfoot .fbrand{grid-column:1/-1}.lfoot .desc{max-width:none}.lfoot .copy{padding:13px 20px;justify-content:center;text-align:center}}
+  @media (max-width:420px){.lfoot .lwrap{grid-template-columns:1fr 1fr}.lfoot a{font-size:13px}}
   @media (max-width:900px){.modes,.feat,.statband{grid-template-columns:1fr 1fr}.steps4{grid-template-columns:1fr 1fr}.lfoot .lwrap{grid-template-columns:1fr 1fr}.hero h1{font-size:36px}.lnav{display:none}.appmock .body{grid-template-columns:1fr}.appmock .sb{display:none}}
 
   /* hero product demo (snov-style flow) */
@@ -1874,15 +1878,31 @@ input:focus,select:focus,textarea:focus{outline:none;border-color:var(--sn-viole
 
   <footer class="lfoot">
     <div class="lwrap">
-      <div>
+      <div class="fbrand">
         <div class="logo"><span class="mark"><svg viewBox="0 0 24 24" fill="none"><path d="M3 7l9 6 9-6M3 7v10a1 1 0 001 1h16a1 1 0 001-1V7M3 7a1 1 0 011-1h16a1 1 0 011 1" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></span>WarmWire</div>
-        <div class="desc">Compliant B2B outreach automation for vendor outreach and client hunting. Deliverability-first, permission-based.</div>
+        <div class="desc">Guest posting &amp; link building outreach — prospects dhoondho, inboxes warm karo, replies aur deals jeeto.</div>
+        <div class="badges"><span>Har service ka data alag</span><span>Auto-update</span><span>Permission-based</span></div>
       </div>
-      <div><h5>Product</h5><a onclick="document.getElementById('modesSec').scrollIntoView({behavior:'smooth'})">Use cases</a><a onclick="document.getElementById('howsec').scrollIntoView({behavior:'smooth'})">How it works</a><a onclick="document.getElementById('featsec').scrollIntoView({behavior:'smooth'})">Features</a></div>
-      <div><h5>Company</h5><a>About</a><a>Contact</a><a>Blog</a></div>
-      <div><h5>Legal</h5><a>Privacy Policy</a><a>Terms of Service</a><a>Anti-Spam Policy</a></div>
+      <div><h5>Product</h5>
+        <a onclick="document.getElementById('toolsSec').scrollIntoView({behavior:'smooth'})">Tools</a>
+        <a onclick="document.getElementById('modesSec').scrollIntoView({behavior:'smooth'})">Use cases</a>
+        <a onclick="document.getElementById('howsec').scrollIntoView({behavior:'smooth'})">How it works</a>
+        <a onclick="document.getElementById('featsec').scrollIntoView({behavior:'smooth'})">Features</a>
+      </div>
+      <div><h5>Services</h5>
+        <a onclick="chooseMode('vendor')">Vendor Outreach</a>
+        <a onclick="chooseMode('client')">Client Hunting</a>
+        <a onclick="chooseMode('blog')">Blog Research</a>
+        <a onclick="chooseMode('seo')">SEO Agency Finder</a>
+      </div>
+      <div><h5>Help</h5>
+        <a onclick="document.getElementById('faqSec').scrollIntoView({behavior:'smooth'})">FAQ</a>
+        <a onclick="openAuth('signup')">Sign up free</a>
+        <a onclick="openAuth('login')">Log in</a>
+        <a onclick="window.scrollTo({top:0,behavior:'smooth'})">Back to top ↑</a>
+      </div>
     </div>
-    <div class="copy">&copy; 2026 WarmWire. Send only permission-based, compliant outreach.</div>
+    <div class="copy"><span>&copy; 2026 WarmWire</span><span>Send only permission-based, compliant outreach.</span></div>
   </footer>
 </div>
 
