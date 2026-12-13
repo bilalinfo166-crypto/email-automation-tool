@@ -35,7 +35,7 @@ _last_progress: dict[int, tuple] = {}   # job_id -> (done_count, timestamp)
 _watchdog_started = False
 
 
-def start_watchdog(interval_seconds: int = 120, stall_seconds: int = 240):
+def start_watchdog(interval_seconds: int = 30, stall_seconds: int = 90):
     """Every couple of minutes, check running scraper jobs. If a job's 'done'
     count hasn't moved for a few minutes AND its worker thread is gone or wedged,
     resume it — so a stuck job recovers itself instead of sitting frozen."""
@@ -51,6 +51,21 @@ def start_watchdog(interval_seconds: int = 120, stall_seconds: int = 240):
             try:
                 db = SessionLocal()
                 try:
+                    # Revive crashed jobs that still have domains left.
+                    for job in db.query(ScraperJob).filter(
+                            ScraperJob.status == "error").all():
+                        left = db.query(ScraperJobDomain).filter(
+                            ScraperJobDomain.job_id == job.id,
+                            ScraperJobDomain.status.in_(
+                                ["pending", "scraping", "failed"])).count()
+                        if left:
+                            print(f"[Watchdog] Job #{job.id} errored with "
+                                  f"{left} domains left — auto-resuming.")
+                            try:
+                                resume(db, job.id)
+                            except Exception as e:
+                                print(f"[Watchdog] error-resume failed: {e}")
+                    _start_next_queued()
                     running = db.query(ScraperJob).filter(
                         ScraperJob.status == "running").all()
                     now = _t.time()
@@ -70,6 +85,15 @@ def start_watchdog(interval_seconds: int = 120, stall_seconds: int = 240):
                                 except Exception as e:
                                     print(f"[Watchdog] resume failed: {e}")
                                 _last_progress[job.id] = (done, now)
+                            else:
+                                # Thread alive but wedged (no progress): flag it
+                                # to stop; the next watchdog cycle resumes the
+                                # job once the thread is gone. Job never sits
+                                # frozen while Bilal waits.
+                                print(f"[Watchdog] Job #{job.id} wedged at "
+                                      f"{done} — restarting worker.")
+                                _stop_flags[job.id] = True
+                                job.status = "queued"; db.commit()
                         else:
                             _last_progress[job.id] = (done, now)
                 finally:
@@ -669,9 +693,20 @@ def _run(job_id: int):
         traceback.print_exc()
         try:
             job = db.get(ScraperJob, job_id)
-            if job:
-                job.status = "error"
+            if job and not _stop_flags.get(job_id):
+                # Never leave a crashed job dead: requeue mid-scrape domains
+                # and let the watchdog/next-queued restart it automatically.
+                db.query(ScraperJobDomain).filter(
+                    ScraperJobDomain.job_id == job_id,
+                    ScraperJobDomain.status == "scraping"
+                ).update({"status": "pending"}, synchronize_session=False)
+                left = db.query(ScraperJobDomain).filter(
+                    ScraperJobDomain.job_id == job_id,
+                    ScraperJobDomain.status.in_(["pending", "failed"])).count()
+                job.status = "queued" if left else "error"
                 db.commit()
+                print(f"[WarmWire] Job #{job_id} will auto-resume "
+                      f"({left} domains left).")
         except Exception:
             pass
     finally:
@@ -731,8 +766,14 @@ def resume(db, job_id: int):
         return None
 
     # Already genuinely running with a live thread? Nothing to do.
+    # But if the user pressed Stop then Resume quickly, the old thread may
+    # still be winding down — clear the stop flag and mark running so the
+    # job continues instead of sitting stopped forever.
     t = _threads.get(job_id)
     if t is not None and t.is_alive():
+        if job.status in ("stopped", "queued", "error"):
+            _stop_flags.pop(job_id, None)
+            job.status = "running"; db.commit()
         return job
 
     # Requeue any domains that were mid-scrape when the job died, otherwise
