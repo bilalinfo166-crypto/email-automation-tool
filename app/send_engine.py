@@ -37,11 +37,8 @@ def _get_senders(db, mode):
         Sender.mode == sender_mode,
         Sender.status.notin_(["auth_failed", "verifying", "paused", "inactive", "disabled"])
     ).order_by(Sender.id).all()
-    # Fallback: if blog/client has no senders, use any active sender
-    if not rows and mode == "blog":
-        rows = db.query(Sender).filter(
-            Sender.status.notin_(["auth_failed", "verifying", "paused", "inactive", "disabled"])
-        ).order_by(Sender.id).all()
+    # Service data alag: blog sirf client senders use karega, dusri
+    # service ka sender kabhi nahi (isolation leak tha, hata diya).
     return rows
 
 
@@ -639,9 +636,10 @@ def stop_campaign(campaign_id: int):
     db = SessionLocal()
     try:
         campaign = db.get(Campaign, campaign_id)
-        if campaign:
-            campaign.status = "stopped"
-            db.commit()
+        if not campaign:
+            return {"error": "Campaign not found"}
+        campaign.status = "stopped"
+        db.commit()
         # rows claimed by the stopping run go back to pending
         db.query(OutreachEntry).filter(
             OutreachEntry.campaign_id == campaign_id,
