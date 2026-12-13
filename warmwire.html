@@ -1739,7 +1739,7 @@ input:focus,select:focus,textarea:focus{outline:none;border-color:var(--sn-viole
             </div>
           </div>
           <h3>Domain Scraper</h3>
-          <p>Upload domains and WarmWire pulls each site&rsquo;s own public business emails &mdash; from its contact, about and team pages &mdash; no manual copy-paste.</p><button class="lbtn primary" style="margin-top:auto;align-self:flex-start" onclick="document.getElementById(\'modesSec\').scrollIntoView({behavior:\'smooth\'})">Open workspace &rarr;</button>
+          <p>Upload domains and WarmWire pulls each site&rsquo;s own public business emails &mdash; from its contact, about and team pages &mdash; no manual copy-paste.</p><button class="lbtn primary" style="margin-top:auto;align-self:flex-start" onclick="document.getElementById('modesSec').scrollIntoView({behavior:'smooth'})">Open workspace &rarr;</button>
         </div>
 
         <div class="scard">
@@ -1752,7 +1752,7 @@ input:focus,select:focus,textarea:focus{outline:none;border-color:var(--sn-viole
             <div class="ava a6">V<span class="chk">&#10003;</span></div>
           </div></div>
           <h3>Verified Contacts</h3>
-          <p>Every address is MX-verified and de-duplicated, then checked against your suppression list before it ever enters a campaign.</p><button class="lbtn primary" style="margin-top:auto;align-self:flex-start" onclick="document.getElementById(\'modesSec\').scrollIntoView({behavior:\'smooth\'})">Open workspace &rarr;</button>
+          <p>Every address is MX-verified and de-duplicated, then checked against your suppression list before it ever enters a campaign.</p><button class="lbtn primary" style="margin-top:auto;align-self:flex-start" onclick="document.getElementById('modesSec').scrollIntoView({behavior:'smooth'})">Open workspace &rarr;</button>
         </div>
 
         <div class="scard">
@@ -1770,7 +1770,7 @@ input:focus,select:focus,textarea:focus{outline:none;border-color:var(--sn-viole
             </div>
           </div></div>
           <h3>Outreach Automation</h3>
-          <p>Multi-inbox campaigns with warmup, sender rotation, and auto footer + unsubscribe &mdash; with every reply tracked on autopilot.</p><button class="lbtn primary" style="margin-top:auto;align-self:flex-start" onclick="document.getElementById(\'modesSec\').scrollIntoView({behavior:\'smooth\'})">Open workspace &rarr;</button>
+          <p>Multi-inbox campaigns with warmup, sender rotation, and auto footer + unsubscribe &mdash; with every reply tracked on autopilot.</p><button class="lbtn primary" style="margin-top:auto;align-self:flex-start" onclick="document.getElementById('modesSec').scrollIntoView({behavior:'smooth'})">Open workspace &rarr;</button>
         </div>
 
       </div>
@@ -5143,7 +5143,7 @@ function submitSender(){
   var email=(document.getElementById('asEmailApp')||{}).value||'';
   var pass=(document.getElementById('asAppPass')||{}).value||'';
   var name=(document.getElementById('asName')||{}).value||'';
-  var cap=parseInt((document.getElementById('asCap')||{}).value)||150;
+  var capRaw=parseInt((document.getElementById('asCap')||{}).value,10); var cap=isNaN(capRaw)?150:Math.max(0,capRaw);
   var warmup=!(document.getElementById('asWarm')||{}).classList.contains('off');
   if(!email||!pass){alert('Email aur App Password dono daalein.');return;}
   // Instant button feedback
@@ -5151,7 +5151,7 @@ function submitSender(){
   var oldTxt='';
   if(btn){oldTxt=btn.innerHTML;btn.innerHTML='<span class="spin"></span> Adding...';btn.disabled=true;}
   apiCall('/senders/app-password','POST',{email:email,app_password:pass,
-    name:name,daily_cap:cap,warmup:warmup,mode:mode||'vendor'}).then(r=>{
+    name:name,daily_cap:cap,warmup:warmup,mode:apiMode()}).then(r=>{
     if(btn){btn.innerHTML=oldTxt;btn.disabled=false;}
     closeAll();
     showToast('Sender added: '+email+' (verifying in background)','success');
