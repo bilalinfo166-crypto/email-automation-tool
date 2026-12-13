@@ -1090,6 +1090,33 @@
     .sec-h h2{font-size:28px}
   }
 
+
+/* ===== HOME SUMMARY ===== */
+.home-hero{background:linear-gradient(135deg,#0f2e23,#14532d);color:#fff;border-radius:16px;padding:20px;margin-bottom:14px}
+.home-hero h2{margin:0 0 2px;font-size:22px}
+.home-hero .sub{opacity:.85;font-size:13px;margin-bottom:16px}
+.home-kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px}
+.home-kpi{background:rgba(255,255,255,.1);border:1px solid rgba(255,255,255,.18);border-radius:12px;padding:14px;text-align:center}
+.home-kpi .v{font-size:34px;font-weight:800;line-height:1}
+.home-kpi .l{font-size:11px;opacity:.85;margin-top:6px;text-transform:uppercase;letter-spacing:.04em}
+.home-grid{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-bottom:14px}
+@media(max-width:760px){.home-grid{grid-template-columns:1fr}.home-kpi .v{font-size:28px}}
+.home-alert{padding:10px 12px;border-radius:10px;font-size:13px;margin-bottom:8px}
+.home-alert.warn{background:#fff7e6;color:#8a5a00;border:1px solid #f5d48a}
+.home-alert.bad{background:#fdecec;color:#8f1d1d;border:1px solid #f3b3b3}
+.home-alert.good{background:#e9f9ef;color:#14532d;border:1px solid #a7e8bd}
+.home-empty{color:var(--faint);font-size:13px;padding:10px 0}
+.home-reply{display:flex;justify-content:space-between;gap:10px;padding:9px 0;border-bottom:1px solid var(--line);font-size:13px;flex-wrap:wrap}
+.home-reply:last-child{border-bottom:none}
+.home-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:14px}
+.home-actions .btn{background:#fff;color:#14532d;font-weight:700}
+.home-chart{display:flex;align-items:end;gap:8px;height:150px;padding-top:10px}
+.home-bar{flex:1;display:flex;flex-direction:column;align-items:center;gap:5px;height:100%;justify-content:end;min-width:0}
+.home-bar .cols{display:flex;gap:3px;align-items:end;height:100%}
+.home-bar .c1{width:14px;background:#17b26a;border-radius:5px 5px 0 0;min-height:3px}
+.home-bar .c2{width:14px;background:#2B4BF2;border-radius:5px 5px 0 0;min-height:3px}
+.home-bar .d{font-size:11px;color:var(--muted)}
+.home-bar .n{font-size:11px;font-weight:700}
 </style>
 </head>
 <body>
@@ -1491,6 +1518,28 @@
     <div class="content">
       <!-- OVERVIEW -->
       <section class="panel-view on" id="overview">
+        <!-- HOME SUMMARY -->
+        <div class="home-hero">
+          <h2>Aaj ka haal</h2>
+          <div class="sub" id="homeSub">Loading real data…</div>
+          <div class="home-kpis" id="homeKpis"></div>
+          <div class="home-actions">
+            <button class="btn sm" onclick="homeGo('prospecting')">Email Scraper</button>
+            <button class="btn sm" onclick="homeGo('campaigns')">Campaigns</button>
+            <button class="btn sm" onclick="homeGo('warmup')">Warmup</button>
+            <button class="btn sm" onclick="homeGo('senders')">Senders</button>
+            <button class="btn sm" onclick="homeGo('deals')">Deals</button>
+          </div>
+        </div>
+        <div class="home-grid">
+          <div class="card ch"><div class="ch-head"><h3>Alerts</h3></div><div id="homeAlerts"><div class="home-empty">Loading…</div></div></div>
+          <div class="card ch"><div class="ch-head"><h3>Recent replies</h3></div><div id="homeReplies"><div class="home-empty">Loading…</div></div></div>
+        </div>
+        <div class="card ch">
+          <div class="ch-head"><h3>Pichle 7 din</h3><span class="hint"><span style="color:#17b26a">■</span> Sent &nbsp;<span style="color:#2B4BF2">■</span> Replies</span></div>
+          <div class="home-chart" id="homeChart"><div class="home-empty">Loading…</div></div>
+        </div>
+
         <!-- STATS CARDS -->
         <div class="card ch">
           <div class="ch-head"><h3>Outreach Overview</h3>
@@ -3635,7 +3684,12 @@ async function apiCall(path,method,body){
   const reqMode=(/[?&]mode=([a-z]+)/.exec(path)||[])[1];
   const opt={method:method||'GET',headers:{'Content-Type':'application/json'}};
   if(body)opt.body=JSON.stringify(body);
-  const res=await fetch(API_BASE+path,opt);
+  // Never let a button hang on loading forever: 20s ceiling, then a clear error.
+  const _ctl=(typeof AbortController!=='undefined')?new AbortController():null;
+  if(_ctl){opt.signal=_ctl.signal; setTimeout(function(){try{_ctl.abort();}catch(e){}},20000);}
+  let res;
+  try{ res=await fetch(API_BASE+path,opt); }
+  catch(e){ throw new Error(e&&e.name==='AbortError'?'Server slow hai — dobara try karo':(e.message||'Network error')); }
   const data=await res.json().catch(()=>({}));
   if(!res.ok)throw new Error(data.detail||'Error '+res.status);
   // STALE GUARD: if the user switched dashboards while this was in flight,
@@ -3939,6 +3993,8 @@ function retryFailed(){
   }).catch(e=>{document.getElementById('scrStatus').textContent='Error: '+e.message;});
 }
 function loadPrevJobs(){
+  document.getElementById('prevJobsCard').style.display='block';
+  document.getElementById('prevJobRows').innerHTML='<div style="padding:14px;color:var(--faint)"><span class="spin"></span> Loading jobs…</div>';
   apiCall('/crm/scraper/jobs?mode='+apiMode()).then(jobs=>{
     document.getElementById('prevJobsCard').style.display='block';
     document.getElementById('prevJobRows').innerHTML=jobs.map(j=>{
@@ -3952,11 +4008,15 @@ function loadPrevJobs(){
         '<button class="btn sm" onclick="scrExportJob('+j.id+',\'csv\')">CSV</button>'+
         '<button class="btn sm" onclick="scrExportJob('+j.id+',\'xlsx\')">Excel</button></div></div>';
     }).join('')||'<div style="padding:14px;color:var(--faint)">No previous jobs.</div>';
-  }).catch(()=>{});
+  }).catch(function(e){document.getElementById('prevJobRows').innerHTML='<div style="padding:14px;color:var(--red)">Error: '+e.message+'</div>';});
 }
 function resumePrevJob(id){
+  scrJobId=id;
+  document.getElementById('scrProgressCard').style.display='block';
+  document.getElementById('scrDomCard').style.display='block';
+  document.getElementById('scrStatus').innerHTML='<span class="spin"></span> Resuming job #'+id+'…';
+  setScrButtons('running');
   apiCall('/crm/scraper/jobs/'+id+'/resume?mode='+apiMode(),'POST').then(()=>{
-    scrJobId=id;
     document.getElementById('scrProgressCard').style.display='block';
     document.getElementById('scrDomCard').style.display='block';
     document.getElementById('scrStopBtn').style.display='';
@@ -4794,7 +4854,7 @@ function toggleWarmupSender(email, idx){
   var knob=t.querySelector('span'), isOn=(t.style.background.indexOf('22, 163')>=0 || t.style.background==='rgb(22, 163, 74)' || t.style.background==='#16a34a');
   var next=!isOn;
   t.style.background=next?'#16a34a':'#cbd5e1'; if(knob)knob.style.left=next?'20px':'2px';
-  apiCall('/crm/senders/warmup-toggle?email='+encodeURIComponent(email)+'&enabled='+(next?'true':'false'),'POST').catch(function(){});
+  apiCall('/crm/senders/warmup-toggle?mode='+dataMode()+'&email='+encodeURIComponent(email)+'&enabled='+(next?'true':'false'),'POST').catch(function(){});
 }
 function _oldLoadRealWarmup(){
   apiCall('/crm/warmup/engine-status?mode='+apiMode()).then(d=>{
@@ -5257,7 +5317,45 @@ function loadOutreachList(){
   }).catch(()=>{});
 }
 
+
+function homeGo(v){var n=document.querySelector('.nav[data-view="'+v+'"]');if(n)n.click();}
+function escH(t){return String(t==null?'':t).replace(/[&<>"']/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];});}
+function loadHomeSummary(){
+  apiCall('/crm/home-summary?mode='+dataMode()).then(function(d){
+    var k=document.getElementById('homeKpis'); if(!k)return;
+    var cards=[[d.sent_today,'Emails sent aaj'],[d.replies_today,'Replies aaj'],
+      [d.deals_today,'Deals aaj'],[d.sender_health+'%','Sender health'],
+      [d.senders_active+'/'+d.senders_total,'Active senders'],[d.pending,'Pending emails']];
+    k.innerHTML=cards.map(function(c){return '<div class="home-kpi"><div class="v">'+escH(c[0])+'</div><div class="l">'+escH(c[1])+'</div></div>';}).join('');
+    document.getElementById('homeSub').textContent='Service: '+d.mode+' · Total deals: '+d.deals_total+' · Bounced aaj: '+d.bounced_today;
+    var a=document.getElementById('homeAlerts');
+    a.innerHTML=(d.alerts&&d.alerts.length)?d.alerts.map(function(x){
+      return '<div class="home-alert '+escH(x.level)+'">'+escH(x.text)+'</div>';}).join('')
+      :'<div class="home-empty">Koi alert nahi — sab theek hai.</div>';
+    var r=document.getElementById('homeReplies');
+    r.innerHTML=(d.recent_replies&&d.recent_replies.length)?d.recent_replies.map(function(x){
+      var when=x.replied_at?new Date(x.replied_at+'Z').toLocaleString():'';
+      return '<div class="home-reply"><span><b>'+escH(x.email)+'</b>'+(x.deal_stage?' <span class="pill b">'+escH(x.deal_stage)+'</span>':'')+
+        '<br><span style="color:var(--muted);font-size:12px">'+escH(x.domain)+' · via '+escH(x.sender)+'</span></span>'+
+        '<span style="color:var(--muted);font-size:12px">'+escH(when)+'</span></div>';}).join('')
+      :'<div class="home-empty">Abhi koi reply nahi aya.</div>';
+    var ch=document.getElementById('homeChart');
+    var series=d.series_7d||[];
+    var maxV=Math.max(1,...series.map(function(x){return Math.max(x.sent,x.replied);}));
+    ch.innerHTML=series.length?series.map(function(x){
+      return '<div class="home-bar"><span class="n">'+x.sent+'/'+x.replied+'</span>'+
+        '<div class="cols"><div class="c1" style="height:'+Math.max(3,Math.round(x.sent/maxV*100))+'%"></div>'+
+        '<div class="c2" style="height:'+Math.max(3,Math.round(x.replied/maxV*100))+'%"></div></div>'+
+        '<span class="d">'+escH(x.day)+'</span></div>';}).join('')
+      :'<div class="home-empty">7 din ka data nahi hai.</div>';
+  }).catch(function(){
+    var sub=document.getElementById('homeSub');
+    if(sub)sub.textContent='Data load nahi ho saka — server check karo.';
+  });
+}
+
 function loadRealDashboard(){
+  loadHomeSummary();
   apiCall('/crm/dashboard?mode='+dataMode()).then(d=>{
     const el=document.getElementById('ovKpis');
     if(el){el.innerHTML=
