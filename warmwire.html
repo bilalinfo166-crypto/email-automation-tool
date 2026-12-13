@@ -1899,7 +1899,7 @@ input:focus,select:focus,textarea:focus{outline:none;border-color:var(--sn-viole
         <a onclick="document.getElementById('faqSec').scrollIntoView({behavior:'smooth'})">FAQ</a>
         <a onclick="openAuth('signup')">Sign up free</a>
         <a onclick="openAuth('login')">Log in</a>
-        <a onclick="window.scrollTo({top:0,behavior:'smooth'})">Back to top ↑</a>
+        <a onclick="(document.getElementById('landing')||window).scrollTo({top:0,behavior:'smooth'})">Back to top ↑</a>
       </div>
     </div>
     <div class="copy"><span>&copy; 2026 WarmWire</span><span>Send only permission-based, compliant outreach.</span></div>
