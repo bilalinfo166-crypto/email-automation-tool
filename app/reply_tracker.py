@@ -21,13 +21,31 @@ from datetime import datetime, timedelta
 
 from .database import SessionLocal, Sender
 from .crm_models import OutreachEntry, EventLog
-from . import security
+from . import security, compliance
 
 _thread = None
 _stop = False
 
 # Statuses that mean "we emailed this person and they haven't replied yet"
 AWAITING = ["sent", "opened"]
+
+
+def _suppress_from_reply(db, entry, convo):
+    """Reply mein unsubscribe/not-interested ho to suppression lazmi add karo.
+    Sirf latest incoming body check hoti hai; quoted purana footer false trigger
+    kam karne ke liye pehli 1200 chars dekhe jate hain."""
+    try:
+        bodies = [str(x[2]) for x in (convo or []) if len(x) > 2 and x[2]]
+        if not bodies:
+            return None
+        decision = compliance.classify_optout(bodies[-1][:1200])
+        if decision:
+            compliance.add_suppression(db, entry.email, reason=decision)
+            if decision == "unsubscribe":
+                entry.status = "unsubscribed"
+        return decision
+    except Exception:
+        return None
 
 # Company-level matching is skipped for these — otherwise any stranger with a
 # gmail address would be counted as a reply.
@@ -388,6 +406,7 @@ def check_replies(db, days: int = 14, progress: dict = None) -> dict:
                 db.add(EventLog(campaign_id=0, sender_id=s.id, type="replied", contact_id=0))
             except Exception:
                 pass
+            _suppress_from_reply(db, entry, threads.get(mid) or threads.get(addr_of(entry)) or [])
             _record_deal(db, entry, threads.get(mid) or threads.get(addr_of(entry)) or [])
             marked += 1
 
@@ -404,6 +423,7 @@ def check_replies(db, days: int = 14, progress: dict = None) -> dict:
                 db.add(EventLog(campaign_id=0, sender_id=s.id, type="replied", contact_id=0))
             except Exception:
                 pass
+            _suppress_from_reply(db, entry, threads.get(addr) or [])
             _record_deal(db, entry, threads.get(addr) or [])
             marked += 1
 
@@ -417,6 +437,7 @@ def check_replies(db, days: int = 14, progress: dict = None) -> dict:
             ).all()
             for e in hit:
                 e.status = "bounced"
+                compliance.add_suppression(db, e.email, reason="bounce")
             if hit:
                 print(f"[ReplyTracker] {s.email}: {len(hit)} address(es) reported "
                       f"undeliverable — they won't be emailed again")
@@ -427,6 +448,7 @@ def check_replies(db, days: int = 14, progress: dict = None) -> dict:
             entry = by_msgid[mid]
             if entry.status not in ("replied", "bounced"):
                 entry.status = "bounced"
+                compliance.add_suppression(db, entry.email, reason="bounce")
 
         # Anyone already marked as replied should have a deal row too — not just
         # the ones detected in this pass. Their conversation is re-read each
