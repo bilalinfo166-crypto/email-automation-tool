@@ -232,12 +232,16 @@ def scan_replies(db: Session = Depends(get_db)):
 class ManualReplyIn(BaseModel):
     email: str
     text: str
+    mode: str = ""
 
 
 @router.post("/replies/manual")
 def manual_reply(data: ManualReplyIn, db: Session = Depends(get_db)):
     """Record a reply by hand (e.g. for app-password senders). Applies opt-out wording."""
-    contact = db.query(Contact).filter(Contact.email == data.email.lower()).first()
+    q = db.query(Contact).filter(Contact.email == data.email.lower())
+    if data.mode:
+        q = q.filter(Contact.mode == data.mode)
+    contact = q.first()
     if not contact:
         raise HTTPException(404, "Contact not found")
     cid = replies._campaign_for(db, contact.id)
@@ -340,10 +344,16 @@ def outreach_add_list(mode: str = "vendor", data: dict = None,
         db.commit()
     existing = {e.email.lower() for e in db.query(OutreachEntry)
                 .filter(OutreachEntry.mode == mode).all() if e.email}
+    suppressed = {r[0].strip().lower() for r in
+                  db.query(Suppression.email).all() if r[0]}
     added = 0
+    skipped_suppressed = 0
     for r in rows:
         email = (r.get("email") or "").strip().lower()
         if not email or "@" not in email or email.lower() in existing:
+            continue
+        if email in suppressed:
+            skipped_suppressed += 1
             continue
         entry = OutreachEntry(mode=mode, email=email,
                               domain=(r.get("domain") or email.split("@")[1]),
@@ -355,7 +365,7 @@ def outreach_add_list(mode: str = "vendor", data: dict = None,
         existing.add(email.lower())
         added += 1
     db.commit()
-    return {"added": added, "category": category,
+    return {"added": added, "skipped_suppressed": skipped_suppressed, "category": category,
             "message": f"Imported {added} email(s)."}
 
 
@@ -2694,6 +2704,81 @@ def stop_blog_job(job_id: int, db: Session = Depends(get_db)):
         job.phase = ""
         db.commit()
     return {"status": "stopped"}
+
+
+
+@router.post("/blog/{job_id}/scrape-emails")
+def blog_scrape_emails(job_id: int, db: Session = Depends(get_db)):
+    """Discovered domains se email scrape karke blog send list mein dalo."""
+    from .crm_models import BlogResearchJob, BlogResearchLink
+    job = db.get(BlogResearchJob, job_id)
+    if not job:
+        raise HTTPException(404, "Blog job not found")
+    domains = sorted({(l.target_domain or "").strip().lower()
+                      for l in db.query(BlogResearchLink).filter(
+                          BlogResearchLink.job_id == job_id).all()
+                      if l.target_domain and not l.email})
+    if not domains:
+        return {"to_scrape": 0, "note": "Sab domains ke email pehle se hain"}
+
+    def _run():
+        from .database import SessionLocal
+        from .crm_models import OutreachEntry, Suppression
+        from sqlalchemy import func
+        from . import scraper as _scr
+        from concurrent.futures import ThreadPoolExecutor
+        db2 = SessionLocal()
+        try:
+            job2 = db2.get(BlogResearchJob, job_id)
+            if job2:
+                job2.phase = "emails"; db2.commit()
+            suppressed = {r[0].strip().lower() for r in
+                          db2.query(Suppression.email).all() if r[0]}
+            def one(dom):
+                try:
+                    res = _scr.extract_domain(dom, mode="blog")
+                    return dom, {"emails": [c["email"] for c in res.get("contacts", [])]}
+                except Exception:
+                    return dom, {"emails": []}
+            with ThreadPoolExecutor(max_workers=5) as ex:
+                for dom, res in ex.map(one, domains):
+                    emails = [e for e in (res.get("emails") or [])
+                              if e.strip().lower() not in suppressed]
+                    links = db2.query(BlogResearchLink).filter(
+                        BlogResearchLink.job_id == job_id,
+                        BlogResearchLink.target_domain == dom).all()
+                    for l in links:
+                        if emails and not l.email:
+                            l.email = emails[0]; l.email_status = "found"
+                        elif not emails:
+                            l.email_status = "no_email"
+                    for e in emails[:2]:
+                        exists = db2.query(OutreachEntry).filter(
+                            OutreachEntry.mode == "blog",
+                            func.lower(OutreachEntry.email) == e.strip().lower()).first()
+                        if not exists:
+                            src = links[0] if links else None
+                            db2.add(OutreachEntry(
+                                email=e.strip().lower(), domain=dom, mode="blog",
+                                status="pending",
+                                ref_site=src.source_site if src else "",
+                                ref_article=src.source_article if src else ""))
+                    db2.commit()
+            job2 = db2.get(BlogResearchJob, job_id)
+            if job2:
+                job2.phase = ""
+                job2.emails_found = db2.query(BlogResearchLink).filter(
+                    BlogResearchLink.job_id == job_id,
+                    BlogResearchLink.email != "").count()
+                db2.commit()
+        except Exception as e:
+            print(f"[BlogScrape] {e}")
+        finally:
+            db2.close()
+
+    import threading
+    threading.Thread(target=_run, daemon=True).start()
+    return {"to_scrape": len(domains)}
 
 
 @router.get("/blog/jobs")
