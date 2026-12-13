@@ -101,6 +101,30 @@ TIME_RANGES = {
     "1y": timedelta(days=365),
 }
 
+def date_window(time_range):
+    """(start, end) datetimes for a range. Exact custom range bhi chalta hai:
+    "custom:2026-12-01:2026-12-13" — jis date se jis date tak bola jaye,
+    sirf usi ke andar ke articles aayenge, ek din bahar ka bhi nahi.
+    Relative ranges (24h/1w/1m...) aaj tak ka window dete hain."""
+    now = datetime.utcnow()
+    if isinstance(time_range, str) and time_range.startswith("custom:"):
+        parts = time_range.split(":")
+        try:
+            start = datetime.strptime(parts[1], "%Y-%m-%d")
+            end = datetime.strptime(parts[2], "%Y-%m-%d") + timedelta(days=1) - timedelta(seconds=1)
+            if end < start:
+                start, end = end, start
+            return start, end
+        except Exception:
+            pass
+    delta = TIME_RANGES.get(time_range, timedelta(days=30))
+    return now - delta, now + timedelta(days=1)
+
+
+def _in_window(d, window):
+    return d is not None and window[0] <= d <= window[1]
+
+
 # Giant news portals / aggregators — these are NOT guest-post targets. They
 # don't accept guest posts, are JavaScript-heavy, have no standard sitemap, and
 # aggregate content from elsewhere. Warn the user instead of wasting time.
@@ -560,16 +584,17 @@ def _find_articles(site, max_articles=30, time_range="1m", workers=50):
     _confirmed_dates.clear()   # fresh per site — no stale confirmations
     article_category = {}   # article url -> the section it was found under
 
-    # Date cutoff: articles older than this are skipped
-    delta = TIME_RANGES.get(time_range, timedelta(days=30))
-    cutoff = datetime.utcnow() - delta
+    # Exact date window: range se bahar ka article (purana ho ya range ke
+    # baad ka) dono skip. Jis date se jis date tak bola, sirf wahi.
+    window = date_window(time_range)
+    cutoff = window[0]
 
     def _too_old(url, lastmod):
-        """True if the article is older than the cutoff."""
+        """True if the article is outside the exact date window."""
         d = _parse_date(lastmod) or _date_from_url(url)
         if d is None:
-            return False  # no date info — keep
-        return d < cutoff
+            return False  # no date info — HTML date check baad mein karega
+        return not _in_window(d, window)
 
     def _add(url, lastmod=""):
         u = url.split("#")[0].split("?")[0].rstrip("/")
@@ -581,7 +606,7 @@ def _find_articles(site, max_articles=30, time_range="1m", workers=50):
         # AND it's inside the window, remember that — the strict HTML-date check
         # in extraction will trust it even if the page itself has no date.
         d = _parse_date(lastmod) or _date_from_url(u)
-        if d is not None and d >= cutoff:
+        if _in_window(d, window):
             _confirmed_dates[u] = True
         seen.add(u)
         articles.append((u, lastmod))
@@ -603,7 +628,7 @@ def _find_articles(site, max_articles=30, time_range="1m", workers=50):
         # Probe forward: post-sitemap.xml, post-sitemap2..post-sitemap40.
         # Collect ALL that exist (don't stop at first gap — some sites skip numbers).
         candidates = [base + "/post-sitemap.xml"]
-        for n in range(2, 41):
+        for n in range(2, 13):
             candidates.append(f"{base}/post-sitemap{n}.xml")
         post_sitemaps = candidates
 
@@ -624,7 +649,7 @@ def _find_articles(site, max_articles=30, time_range="1m", workers=50):
     # after another was the single slowest step — on a site with no numbered
     # sitemaps it burned minutes before a single article was read.
     # index files first, then the numbered guesses
-    post_sitemaps = [base + ix for ix in index_urls] + post_sitemaps
+    post_sitemaps = [base + ix for ix in index_urls] + post_sitemaps[:12]
     # de-dupe while keeping order
     seen_sm = set()
     post_sitemaps = [u for u in post_sitemaps
@@ -670,13 +695,13 @@ def _find_articles(site, max_articles=30, time_range="1m", workers=50):
     early_listing = [(base, "Home"), (base + "/blog", "Blog"), (base + "/news", "News"),
                      (base + "/articles", "Articles"), (base + "/insights", "Insights"),
                      (base + "/resources", "Resources"), (base + "/posts", "Posts")]
-    ex = ThreadPoolExecutor(max_workers=min(workers, len(post_sitemaps) + len(early_listing)))
+    ex = ThreadPoolExecutor(max_workers=min(12, workers, len(post_sitemaps) + len(early_listing)))
     early_pages = []
     try:
         listing_futs = {ex.submit(_fetch, url, 6): (url, label)
                         for url, label in early_listing}
         futs = [ex.submit(_grab_sitemap, sm) for sm in post_sitemaps]
-        for f in as_completed(futs, timeout=20):
+        for f in as_completed(futs, timeout=40):
             try:
                 all_entries.extend(f.result())
             except Exception:
@@ -833,7 +858,7 @@ def _find_articles(site, max_articles=30, time_range="1m", workers=50):
             if not listing_pages:
                 raise StopIteration
             futs = [ex2.submit(_grab, it) for it in listing_pages]
-            for f in as_completed(futs, timeout=20):
+            for f in as_completed(futs, timeout=40):
                 try:
                     pages.append(f.result())
                 except Exception:
@@ -915,8 +940,9 @@ def _extract_external_links(article_url, cutoff=None):
     #     we can't prove it's inside the window
     pub = _date_from_html(html)
     if cutoff is not None:
+        window = cutoff if isinstance(cutoff, tuple) else (cutoff, datetime.max)
         if pub is not None:
-            if pub < cutoff:
+            if not _in_window(pub, window):
                 return [], "too_old"
         else:
             # HTML had no date — only keep if a date was already confirmed
@@ -1083,9 +1109,8 @@ def research_site(site, time_range="1m", max_articles=30, workers=10,
     global_seen_domains = set()
     counter = [0]
 
-    # Cutoff for the per-article date safety net (checks the article's own HTML)
-    delta = TIME_RANGES.get(time_range, timedelta(days=30))
-    cutoff = datetime.utcnow() - delta
+    # Exact window for the per-article date safety net (article's own HTML)
+    cutoff = date_window(time_range)
 
     # Why articles produced nothing — so "0 links" can be explained
     stats = {"ok": 0, "no_links": 0, "too_old": 0, "unreachable": 0,
