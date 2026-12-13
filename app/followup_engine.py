@@ -292,7 +292,7 @@ def run_followups(db, mode: str = "", delay_hours: int = DEFAULT_DELAY_HOURS,
 
     # Look up senders once
     sender_map = {s.email: s for s in db.query(Sender).filter(
-        Sender.status.notin_(["auth_failed", "verifying"])).all()}
+        Sender.status.notin_(["auth_failed", "verifying", "paused", "inactive", "disabled"])).all()}
     sent_today = {e: (s.sent_today or 0) for e, s in sender_map.items()}
 
     # Group by the sender that owns each thread
@@ -370,7 +370,7 @@ def send_test(db, to_email: str, mode: str = "vendor", sender_email: str = "",
     if "@" not in to_email:
         return {"sent": False, "error": "Give a valid email, e.g. ?email=you@gmail.com"}
 
-    q = db.query(Sender).filter(Sender.status.notin_(["auth_failed", "verifying"]))
+    q = db.query(Sender).filter(Sender.status.notin_(["auth_failed", "verifying", "paused", "inactive", "disabled"]))
     sender = q.filter(Sender.email == sender_email).first() if sender_email else q.first()
     if sender is None:
         return {"sent": False, "error": "No usable sender found."}
