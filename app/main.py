@@ -235,6 +235,14 @@ def _startup():
     except Exception as e:
         print(f"[Updater] Could not start: {e}")
 
+    # ---- Campaign watchdog ----
+    # Atki hui campaign (crash, sender fail, daily limit) khud resume hoti hai.
+    try:
+        from . import send_engine as _se
+        _se.start_watchdog()
+    except Exception as e:
+        print(f"[Watchdog] Could not start: {e}")
+
 
 def _reset_daily(s: Sender):
     if s.last_send_date != date.today():
