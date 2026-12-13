@@ -6108,5 +6108,66 @@ function wwFinder(btn,mode,text){
   r.innerHTML=text+'<br><button class="lbtn primary" style="margin-top:12px" onclick="chooseMode(\''+mode+'\')">Workspace kholo →</button>';
 }
 </script>
+
+<!-- WarmWire auto-update banner -->
+<div id="wwUpdateBanner" style="display:none;position:fixed;top:0;left:0;right:0;z-index:99999;background:#1e1b4b;color:#fff;padding:10px 16px;font-family:system-ui,sans-serif;font-size:14px;box-shadow:0 2px 12px rgba(0,0,0,.25)">
+  <div style="max-width:1100px;margin:0 auto;display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between">
+    <span id="wwUpdateText">🔄 WarmWire ka naya version available hai.</span>
+    <span style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+      <label style="display:flex;gap:6px;align-items:center;cursor:pointer;font-size:13px">
+        <input type="checkbox" id="wwAutoToggle"> Auto-update
+      </label>
+      <button id="wwUpdateBtn" style="background:#7c3aed;color:#fff;border:0;border-radius:999px;padding:8px 18px;font-weight:700;cursor:pointer">Abhi update karo</button>
+      <button id="wwUpdateClose" style="background:transparent;color:#c7d2fe;border:0;cursor:pointer;font-size:16px">✕</button>
+    </span>
+  </div>
+</div>
+<script>
+(function(){
+  var banner=document.getElementById('wwUpdateBanner');
+  var text=document.getElementById('wwUpdateText');
+  var btn=document.getElementById('wwUpdateBtn');
+  var toggle=document.getElementById('wwAutoToggle');
+  var closed=false;
+  document.getElementById('wwUpdateClose').onclick=function(){closed=true;banner.style.display='none';};
+  function show(msg){ if(!closed){ text.textContent=msg; banner.style.display='block'; } }
+  function check(){
+    fetch('/update/status').then(function(r){return r.json();}).then(function(s){
+      toggle.checked=!!s.auto;
+      if(s.update_available){
+        show('🔄 Naya version available hai ('+(s.latest||'')+')'+(s.latest_message?': '+s.latest_message:'')+(s.auto?' — auto-update khud kar dega.':''));
+      } else if(s.last_result && s.last_result.indexOf('Update ho gaya')===0){
+        show('✅ '+s.last_result+' Page refresh karo.');
+        btn.textContent='Page refresh karo';
+        btn.onclick=function(){location.reload();};
+      }
+    }).catch(function(){});
+  }
+  toggle.onchange=function(){
+    fetch('/update/settings',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({auto:toggle.checked})}).then(check);
+  };
+  btn.onclick=function(){
+    btn.disabled=true; btn.textContent='Update ho raha hai...';
+    show('⏳ Naya version download aur install ho raha hai, data mehfooz rahega...');
+    fetch('/update/apply',{method:'POST'}).then(function(r){return r.json();}).then(function(res){
+      if(res.updated){
+        show('✅ Update ho gaya! Server restart ho raha hai, 5 second mein page khud refresh hoga...');
+        fetch('/update/restart',{method:'POST'}).catch(function(){});
+        setTimeout(function(){location.reload();},6000);
+      }else{
+        show('✅ '+(res.message||'Tool pehle se latest hai.'));
+        btn.disabled=false; btn.textContent='Abhi update karo';
+      }
+    }).catch(function(){
+      show('⚠️ Update nahi ho saka. Internet check karke dobara try karo, purana version mehfooz hai.');
+      btn.disabled=false; btn.textContent='Dobara try karo';
+    });
+  };
+  // Pehle fresh check, phir har 5 minute status
+  fetch('/update/check',{method:'POST'}).then(check).catch(check);
+  setInterval(check,5*60*1000);
+})();
+</script>
 </body>
 </html>
