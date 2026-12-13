@@ -182,3 +182,27 @@ def get_history(db, sender_email: str, days: int = 30):
              "reply_rate": r.reply_rate, "auth_score": r.auth_score,
              "total_sent": r.total_sent, "warmup_sent": r.warmup_sent}
             for r in rows]
+
+
+def refresh_sender_health(sender) -> dict:
+    """Recompute a sender's health, store it on the row, and keep its
+    warming/warmed status honest. Shared by both warmup paths so the
+    stored score can never drift from the multi-signal score.
+
+    A sender only counts as "warmed" after a mature ramp (>=14 days)
+    with good health and a low bounce rate; if it later slips, it goes
+    back to "warming". Non-sending statuses (paused, auth_failed, ...)
+    are never overwritten here.
+    """
+    from . import warmup_policy as policy
+    h = compute_health(sender)
+    sender.health = h["score"]
+    status = (getattr(sender, "status", "") or "").strip().lower()
+    if status not in policy.NON_SENDING_STATUSES:
+        mature = policy.day_of(sender) >= 14
+        if mature and h["score"] >= 70 \
+                and policy.bounce_rate(sender) < policy.BOUNCE_SLOW_RATE:
+            sender.status = "warmed"
+        elif status == "warmed":
+            sender.status = "warming"
+    return h
