@@ -303,6 +303,9 @@ def _auto_loop():
 
 
 def start_background():
+    if os.environ.get("WARMWIRE_NO_AUTOUPDATE") == "1":
+        print("[Updater] Auto-update band hai (WARMWIRE_NO_AUTOUPDATE=1).")
+        return
     _state["auto"] = load_settings()["auto"]
     cur = current_version()
     _state["current"] = cur[:7] if cur else None
