@@ -39,3 +39,8 @@ venv/
 *.swp
 *.swo
 desktop.ini
+
+# auto-update local state (har PC ka apna)
+.warmwire_version.json
+.warmwire_update.json
+backups/
