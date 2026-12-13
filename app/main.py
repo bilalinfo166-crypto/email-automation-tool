@@ -48,7 +48,7 @@ def serve_app():
     ]:
         if os.path.exists(candidate):
             with open(candidate, "r", encoding="utf-8") as f:
-                return HTMLResponse(f.read())
+                return HTMLResponse(f.read(), headers={"Cache-Control": "no-store, no-cache, must-revalidate", "Pragma": "no-cache", "Expires": "0"})
     return HTMLResponse(
         "<h2>warmwire.html not found</h2><p>Place warmwire.html next to the "
         "app folder (in C:\\Users\\Dell\\Desktop\\files\\) and reload.</p>",
