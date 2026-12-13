@@ -116,7 +116,8 @@ def date_window(time_range):
                 start, end = end, start
             return start, end
         except Exception:
-            pass
+            raise ValueError(f"Ghalat date range: {time_range!r} — "
+                             "format custom:YYYY-MM-DD:YYYY-MM-DD hai")
     delta = TIME_RANGES.get(time_range, timedelta(days=30))
     return now - delta, now + timedelta(days=1)
 
@@ -443,19 +444,34 @@ def _parse_sitemap_entries(xml):
 
 
 def _parse_date(s):
-    """Parse a date string (sitemap lastmod is ISO-8601). Returns datetime or None."""
+    """Date string parse karo time + timezone ke saath, UTC mein badal kar.
+    Pehle sirf date rakhi jati thi, is liye 24h/custom range ke kinare
+    par articles ghalat andar/bahar ho jate thay."""
     if not s:
         return None
-    s = s.strip()
-    # Take just the date part (drop time/timezone): 2018-02-13T10:30:00+00:00
+    s = str(s).strip()
+    try:
+        from datetime import timezone
+        iso = s.replace("Z", "+00:00")
+        dt = datetime.fromisoformat(iso)
+        if dt.tzinfo is not None:
+            dt = dt.astimezone(timezone.utc).replace(tzinfo=None)
+        return dt
+    except Exception:
+        pass
     m = re.match(r"(\d{4})-(\d{2})-(\d{2})", s)
     if m:
         try:
             return datetime(int(m.group(1)), int(m.group(2)), int(m.group(3)))
         except Exception:
             return None
+    # "13 December 2026" jaisi insani dates
+    for fmt in ("%d %B %Y", "%B %d, %Y", "%d %b %Y", "%b %d, %Y", "%Y/%m/%d"):
+        try:
+            return datetime.strptime(s[:30].strip(), fmt)
+        except Exception:
+            continue
     return None
-
 
 def _date_from_url(url):
     """Many blogs put the publish date in the URL: /2018/02/13/slug or /2018/02/slug.
@@ -492,7 +508,6 @@ def _date_from_html(html):
         r'content=["\']([^"\']+)["\'][^>]*property=["\']article:published_time["\']',
         r'name=["\']publish[-_]?date["\'][^>]*content=["\']([^"\']+)["\']',
         r'name=["\']date["\'][^>]*content=["\']([^"\']+)["\']',
-        r'property=["\']og:updated_time["\'][^>]*content=["\']([^"\']+)["\']',
         r'itemprop=["\']datePublished["\'][^>]*content=["\']([^"\']+)["\']',
     ]:
         m = re.search(pat, html, re.I)
@@ -708,14 +723,17 @@ def _find_articles(site, max_articles=30, time_range="1m", workers=50):
                 continue
     except Exception:
         pass   # take whatever came back in time
-        # collect whatever the listing fetches produced
-        for f, (url, label) in listing_futs.items():
-            try:
-                early_pages.append((url, label, f.result(timeout=1)))
-            except Exception:
-                continue
-    finally:
-        ex.shutdown(wait=False, cancel_futures=True)
+    # Listing pages (homepage/blog/news) hamesha collect karo — pehle ye
+    # sirf exception par hota tha, normal success par phenk diye jate thay
+    # aur sitemap miss kare to articles miss ho jate thay.
+    for f, (url, label) in listing_futs.items():
+        try:
+            html = f.result(timeout=2)
+            if html:
+                early_pages.append((url, label, html))
+        except Exception:
+            continue
+    ex.shutdown(wait=False, cancel_futures=True)
     print(f"[BlogResearch] {root}: sitemaps gave {len(all_entries)} url(s)")
 
     if all_entries:
@@ -891,21 +909,10 @@ def _find_articles(site, max_articles=30, time_range="1m", workers=50):
                 if len(articles) >= max_articles:
                     break
 
-    # 3. SAFETY NET — if the date filter dropped EVERYTHING but the sitemap did
-    # have posts, take the newest ones anyway (better to show recent posts than
-    # nothing). This handles sites whose dates are all outside the window or
-    # whose sitemap lacks lastmod entirely. Reuses the already-gathered,
-    # newest-first all_entries.
-    if not articles and all_entries:
-        for url, mod in all_entries:  # already sorted newest-first
-            u = url.split("#")[0].split("?")[0].rstrip("/")
-            if u in seen or _root(u) != root or u.endswith(".xml"):
-                continue
-            seen.add(u)
-            articles.append((u, mod))
-            if len(articles) >= max_articles:
-                break
-
+    # NOTE: pehle yahan "safety net" tha jo date filter girne par bina
+    # date check newest articles utha leta tha. Bilal ki requirement exact
+    # date range hai, is liye wo hata diya — range se bahar ka article
+    # kabhi nahi aayega.
     _last_categories.clear()
     _last_categories.update(article_category)
     return articles[:max_articles]
