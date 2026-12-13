@@ -124,18 +124,36 @@ def start_campaign_send(campaign_id: int, mode: str, emails_per_batch: int = 10,
             return {"error": f"Campaign #{other} is already sending for '{mode}'. "
                              f"Stop it first."}
     _sending_modes[mode] = campaign_id
+    _stop_flags[campaign_id] = {"stop": False}
 
     def _run():
         # Wait for scheduled time
         if scheduled_time:
             try:
-                target = datetime.fromisoformat(scheduled_time)
-                wait = (target - datetime.now()).total_seconds()
-                if wait > 0:
-                    print(f"[SendEngine] Waiting {wait:.0f}s until {scheduled_time}")
-                    time.sleep(wait)
-            except:
-                pass
+                target = datetime.fromisoformat(str(scheduled_time).replace("Z","+00:00"))
+                if target.tzinfo is not None:
+                    from datetime import timezone as _tz
+                    target = target.astimezone(_tz.utc).replace(tzinfo=None)
+                    wait = (target - datetime.utcnow()).total_seconds()
+                else:
+                    wait = (target - datetime.now()).total_seconds()
+                while wait > 0:
+                    if _stop_flags.get(campaign_id, {}).get("stop"):
+                        print(f"[SendEngine] Campaign #{campaign_id} scheduled wait mein stop ho gayi.")
+                        return
+                    time.sleep(min(5, wait))
+                    wait -= 5
+            except Exception as _se:
+                # Ghalat schedule par foran send karna khatarnak hai — roko
+                print(f"[SendEngine] Scheduled time ghalat hai ({scheduled_time}): {_se}")
+                _db = SessionLocal()
+                try:
+                    _c = _db.get(Campaign, campaign_id)
+                    if _c:
+                        _c.status = "error: bad schedule"; _db.commit()
+                finally:
+                    _db.close()
+                return
 
         db = SessionLocal()
         try:
@@ -213,7 +231,19 @@ def start_campaign_send(campaign_id: int, mode: str, emails_per_batch: int = 10,
             # raised). Other campaigns can never take reserved rows.
             capacity = sum(max(0, (s.daily_cap or 0) - (s.sent_today or 0))
                            for s in senders)
-            reserve_n = min(total_target, capacity) if total_target > 0 else capacity
+            already_sent = db.query(OutreachEntry).filter(
+                OutreachEntry.campaign_id == campaign_id,
+                OutreachEntry.status.in_(["sent", "opened", "replied"])).count()
+            already_reserved = db.query(OutreachEntry).filter(
+                OutreachEntry.campaign_id == campaign_id,
+                OutreachEntry.status.in_(["pending", "queued"])).count()
+            if total_target > 0:
+                needed = max(0, total_target - already_sent - already_reserved)
+                # Kuch reserved invalid/suppressed/duplicate nikal sakte hain;
+                # replacement buffer rakho, target pura hote hi extra release.
+                reserve_n = min(capacity + needed, needed * 2) if needed else 0
+            else:
+                reserve_n = max(0, capacity - already_reserved)
             if reserve_n > 0:
                 unassigned = [r[0] for r in db.query(OutreachEntry.id).filter(
                     OutreachEntry.mode == mode,
@@ -245,8 +275,7 @@ def start_campaign_send(campaign_id: int, mode: str, emails_per_batch: int = 10,
                 OutreachEntry.campaign_id == campaign_id,
                 OutreachEntry.status.in_(["sent", "opened", "replied"])).count()
             template_idx = 0
-            stop_flag = {"stop": False}
-            _stop_flags[campaign_id] = stop_flag
+            stop_flag = _stop_flags.setdefault(campaign_id, {"stop": False})
             # Track when each sender last sent, so the gap applies PER SENDER.
             # Round-robin: sender1, sender2, sender3, sender4, then sender1 again —
             # and sender1's 2nd email waits delay_seconds after sender1's 1st (not
@@ -295,6 +324,12 @@ def start_campaign_send(campaign_id: int, mode: str, emails_per_batch: int = 10,
                 # contacted anywhere. If so, don't send again — mark this row so
                 # it leaves the queue and move on.
                 addr = (entry.email or "").strip().lower()
+                if addr not in suppressed:
+                    # Campaign ke beech unsubscribe hua ho to bhi pakro
+                    _sup = db.query(Suppression.id).filter(
+                        func.lower(Suppression.email) == addr).first()
+                    if _sup:
+                        suppressed.add(addr)
                 if addr in suppressed:
                     entry.status = "unsubscribed"
                     db.commit()
@@ -319,8 +354,16 @@ def start_campaign_send(campaign_id: int, mode: str, emails_per_batch: int = 10,
                 # round-robin order. This spreads the emails evenly across all
                 # selected senders instead of overloading a few.
                 sender = None
+                # Beech mein pause/auth-fail/cap change ho to foran asar ho
+                for _s in list(senders):
+                    try:
+                        db.refresh(_s)
+                    except Exception:
+                        pass
+                senders = [s for s in senders if s.status not in
+                           ("paused", "auth_failed", "verifying", "inactive", "disabled")]
                 avail = [s for s in senders
-                         if (s.sent_today or 0) < (s.daily_cap or 200)]
+                         if (s.sent_today or 0) < (s.daily_cap or 0)]  # cap 0 = bilkul send nahi
                 if avail:
                     now = time.time()
                     # Prefer senders that are READY right now (their personal gap
@@ -375,23 +418,29 @@ def start_campaign_send(campaign_id: int, mode: str, emails_per_batch: int = 10,
                 entry.unsub_token = token
 
                 # Round-robin template (each mode has its own set)
-                if mode == "vendor":
-                    from .vendor_templates import get_vendor_template, render_vendor_template
-                    template = get_vendor_template(template_idx)
-                    variables = _build_variables(entry, sender, unsub_token=token)
-                    rendered = render_vendor_template(template, variables)
-                elif mode == "blog" and (entry.ref_article or ""):
-                    # Blog research prospects get templates that name the exact
-                    # site and article where we found their link.
-                    template = get_blog_template(template_idx)
-                    variables = _build_variables(entry, sender, unsub_token=token)
-                    rendered = render_blog_template(template, variables)
-                else:
-                    # No article on record (older prospect) — use the generic
-                    # pitch rather than sending a mail with blanks in it.
-                    template = get_template(template_idx)
-                    variables = _build_variables(entry, sender, unsub_token=token)
-                    rendered = render_template(template, variables)
+                try:
+                  if mode == "vendor":
+                      from .vendor_templates import get_vendor_template, render_vendor_template
+                      template = get_vendor_template(template_idx)
+                      variables = _build_variables(entry, sender, unsub_token=token)
+                      rendered = render_vendor_template(template, variables)
+                  elif mode == "blog" and (entry.ref_article or ""):
+                      # Blog research prospects get templates that name the exact
+                      # site and article where we found their link.
+                      template = get_blog_template(template_idx)
+                      variables = _build_variables(entry, sender, unsub_token=token)
+                      rendered = render_blog_template(template, variables)
+                  else:
+                      # No article on record (older prospect) — use the generic
+                      # pitch rather than sending a mail with blanks in it.
+                      template = get_template(template_idx)
+                      variables = _build_variables(entry, sender, unsub_token=token)
+                      rendered = render_template(template, variables)
+                except Exception as _te:
+                    entry.status = "failed"
+                    db.commit()
+                    print(f"[SendEngine] Template fail {entry.email}: {_te} — agli entry par ja rahe hain.")
+                    continue
                 template_idx += 1
 
                 # OPEN TRACKING: inject an invisible 1x1 pixel at the end of the
@@ -572,6 +621,13 @@ def start_campaign_send(campaign_id: int, mode: str, emails_per_batch: int = 10,
 
             # Campaign complete — lekin pending baqi ho (transient retry /
             # naye entries) to completed NAHI, watchdog khud resume karega.
+            # campaign khatam/target pura: bache hue reserved release
+            if stop_flag["stop"] or (total_target > 0 and sent_count >= total_target):
+                db.query(OutreachEntry).filter(
+                    OutreachEntry.campaign_id == campaign_id,
+                    OutreachEntry.status.in_(["pending", "queued"]),
+                ).update({"campaign_id": 0}, synchronize_session=False)
+                db.commit()
             remaining = db.query(OutreachEntry).filter(
                 OutreachEntry.campaign_id == campaign_id,
                 OutreachEntry.status.in_(["pending", "queued"])).count()
@@ -586,12 +642,13 @@ def start_campaign_send(campaign_id: int, mode: str, emails_per_batch: int = 10,
                 print(f"[SendEngine] Campaign #{campaign_id}: {remaining} pending "
                       f"baqi — watchdog resume karega, campaign ruki nahi.")
             elif total_target > 0 and sent_count < total_target:
-                # Ran out of sendable contacts before hitting the target — say so
-                # plainly instead of silently reporting "completed".
                 left = db.query(OutreachEntry).filter(
                     OutreachEntry.mode == mode,
+                    OutreachEntry.campaign_id == 0,
                     OutreachEntry.status.in_(["pending", "queued"])).count()
-                campaign.status = "completed"
+                # Replacement contacts baqi hain to campaign zinda rakho;
+                # watchdog capacity milte hi resume karke top-up karega.
+                campaign.status = "sending" if left > 0 else "completed"
                 db.commit()
                 print(f"[SendEngine] Campaign #{campaign_id} finished with "
                       f"{sent_count}/{total_target} sent — ran out of valid "
@@ -640,6 +697,12 @@ def stop_campaign(campaign_id: int):
             return {"error": "Campaign not found"}
         campaign.status = "stopped"
         db.commit()
+        # reserved pending rows release karo taake dusri campaign le sakay
+        db.query(OutreachEntry).filter(
+            OutreachEntry.campaign_id == campaign_id,
+            OutreachEntry.status.in_(["pending", "queued"]),
+        ).update({"campaign_id": 0}, synchronize_session=False)
+        db.commit()
         # rows claimed by the stopping run go back to pending
         db.query(OutreachEntry).filter(
             OutreachEntry.campaign_id == campaign_id,
@@ -663,7 +726,9 @@ def _watchdog_once():
     db = SessionLocal()
     try:
         camps = db.query(Campaign).filter(
-            Campaign.status.in_(["sending", "paused: daily limit", "error"])
+            Campaign.status.in_(["sending", "paused: daily limit", "error",
+                                 "scheduled", "error: no senders",
+                                 "error: bad credentials"])
         ).all()
         for camp in camps:
             t = _send_threads.get(camp.id)
@@ -671,17 +736,30 @@ def _watchdog_once():
                 continue
             # error wali ko har 5 minute se zyada tang na karo
             now = time.time()
-            if camp.status == "error" and now - _watchdog_last_try.get(camp.id, 0) < 300:
+            if camp.status.startswith("error") and now - _watchdog_last_try.get(camp.id, 0) < 300:
                 continue
+            sent_done = db.query(OutreachEntry).filter(
+                OutreachEntry.campaign_id == camp.id,
+                OutreachEntry.status.in_(["sent", "opened", "replied"])).count()
+            if (camp.total_target or 0) > 0 and sent_done >= camp.total_target:
+                db.query(OutreachEntry).filter(
+                    OutreachEntry.campaign_id == camp.id,
+                    OutreachEntry.status.in_(["pending", "queued"]),
+                ).update({"campaign_id": 0}, synchronize_session=False)
+                camp.status = "completed"; db.commit(); continue
             pending = db.query(OutreachEntry).filter(
                 OutreachEntry.mode == camp.mode,
+                OutreachEntry.campaign_id.in_([camp.id, 0]),
                 OutreachEntry.status.in_(["pending", "queued"])).count()
             if pending == 0:
-                if camp.status == "sending":
+                if camp.status in ("sending", "scheduled"):
                     camp.status = "completed"
                     db.commit()
                 continue
             senders = _get_senders(db, camp.mode)
+            if camp.sender_emails:
+                allowed = {e.strip().lower() for e in camp.sender_emails.split(",") if e.strip()}
+                senders = [x for x in senders if x.email.lower() in allowed]
             from datetime import date as _d
             capacity = 0
             for s in senders:
@@ -699,6 +777,7 @@ def _watchdog_once():
                 min_delay=camp.min_delay_sec or 0,
                 max_delay=camp.max_delay_sec or 0,
                 sender_filter=camp.sender_emails or "",
+                scheduled_time=(camp.scheduled_time or None) if camp.status == "scheduled" else None,
                 total_target=camp.total_target or 0,
                 autopilot=bool(camp.autopilot))
     except Exception as e:
