@@ -184,6 +184,7 @@ def run_cycle(db, mode: str) -> dict:
         sender = senders[si % len(senders)]
         si += 1
         entry.status = "queued"
+        entry.campaign_id = camp.id
         entry.sender_email = sender.email
         db.add(QueueItem(campaign_id=camp.id, contact_id=0,
                          sender_id=sender.id, email=entry.email,
@@ -193,9 +194,14 @@ def run_cycle(db, mode: str) -> dict:
     # fire the existing send engine (rate-controlled, non-blocking)
     try:
         from . import send_engine
-        send_engine.start_campaign_send(
+        _res = send_engine.start_campaign_send(
             campaign_id=camp.id, mode=mode,
-            emails_per_batch=10, delay_seconds=60)
+            emails_per_batch=10, delay_seconds=60,
+            total_target=len(picked),
+            sender_filter=",".join(s.email for s in senders),
+            autopilot=True)
+        if isinstance(_res, dict) and _res.get("error"):
+            raise RuntimeError(_res["error"])
         _set_stage(db, mode, "sending",
                    f"Sending {len(picked)} email(s) from {len(senders)} sender(s).")
         result["campaign_id"] = camp.id
