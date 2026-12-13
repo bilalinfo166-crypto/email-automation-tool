@@ -1498,6 +1498,57 @@ input:focus,select:focus,textarea:focus{outline:none;border-color:var(--sn-viole
 .det-chart{display:flex;align-items:end;gap:8px;height:150px;padding:14px 4px 0;background:repeating-linear-gradient(180deg,transparent 0,transparent 36px,#ececf6 36px,#ececf6 37px);border-bottom:2px solid #e2e2f0}
 @media(max-width:900px){.camp-summary{grid-template-columns:repeat(2,1fr)}.camp-funnel{grid-template-columns:repeat(2,1fr)}.content{padding:16px 14px 28px}}
 @media(max-width:520px){.camp-funnel{grid-template-columns:1fr 1fr}.camp-card{padding:16px}}
+
+/* ===== PROPER CARD-BASED HOME =====
+   Every home section is a clean card grid: icon, title, detail, action.
+   Snov-style palette, rounded corners, soft shadow, one card per row on mobile. */
+.landing{background:#f7f7fc!important}
+.landing .sec{padding:72px 0}
+.landing .sec.mint{background:#f7f7fc!important}
+.landing .sec-h{max-width:780px;margin:0 auto 38px}
+.landing .modes,.landing .toolgrid,.landing .usegrid,.landing .intgrid,.landing .feat,.landing .steps4,.landing .show3,.landing .home-stats{
+  display:grid;gap:20px;align-items:stretch}
+.landing .modes{grid-template-columns:repeat(2,minmax(0,1fr));max-width:1040px;margin:0 auto}
+.landing .toolgrid,.landing .intgrid,.landing .feat,.landing .show3{grid-template-columns:repeat(3,minmax(0,1fr))}
+.landing .usegrid,.landing .steps4,.landing .home-stats{grid-template-columns:repeat(4,minmax(0,1fr))}
+.landing .mode-card,.landing .toolcard,.landing .usecard,.landing .intcard,.landing .fcard,.landing .scard,.landing .step,.landing .stat-home-card{
+  display:flex;flex-direction:column;height:100%;box-sizing:border-box;background:#fff;border:1px solid #e8e8f2;border-radius:24px;
+  padding:28px;box-shadow:0 18px 42px -34px rgba(20,20,43,.38);transition:transform .2s,box-shadow .2s,border-color .2s;text-align:left}
+.landing .mode-card:hover,.landing .toolcard:hover,.landing .usecard:hover,.landing .intcard:hover,.landing .fcard:hover,.landing .scard:hover,.landing .step:hover,.landing .stat-home-card:hover{
+  transform:translateY(-4px);border-color:#d9d2fb;box-shadow:0 30px 60px -38px rgba(108,92,231,.5)}
+.landing .mode-card .ic,.landing .toolcard .tic,.landing .fcard .ic,.landing .usecard .uic,.landing .stat-home-card .sic{
+  width:56px;height:56px;border-radius:17px;display:grid;place-items:center;font-size:26px;margin:0 0 18px;background:#f3efff;flex:none}
+.landing .mode-card h3,.landing .toolcard h3,.landing .usecard h3,.landing .scard h3{color:#14142b;letter-spacing:-.02em}
+.landing .mode-card>p,.landing .toolcard p,.landing .usecard p,.landing .intcard p,.landing .fcard p,.landing .scard p,.landing .step p{color:#55556b;line-height:1.65}
+.landing .mode-card .lbtn,.landing .usecard .lbtn,.landing .toolcard button{margin-top:auto}
+.landing .toolcard ul{margin-bottom:20px}
+.landing .step .num{width:46px;height:46px;border-radius:15px;display:grid;place-items:center;background:#6c5ce7;color:#fff;font-weight:800;font-size:18px;margin-bottom:18px;box-shadow:0 14px 26px -14px rgba(108,92,231,.8)}
+.landing .step h4{font-size:18px;color:#14142b;margin:0 0 8px}
+.landing .home-stats-sec{padding:28px 0 8px}
+.landing .stat-home-card{padding:24px}
+.landing .stat-home-card .sic{width:48px;height:48px;border-radius:15px;font-size:22px;margin-bottom:14px}
+.landing .stat-home-card .snum{font-size:34px;line-height:1;font-weight:800;letter-spacing:-.03em;color:#14142b}
+.landing .stat-home-card h3{font-size:16px;margin:10px 0 6px;color:#14142b}
+.landing .stat-home-card p{font-size:13.5px;line-height:1.55;color:#55556b;margin:0}
+.landing .separate-band,.landing .finder,.landing .deep,.landing .faqwrap details{
+  border-radius:26px;box-shadow:0 24px 54px -40px rgba(20,20,43,.42)}
+.landing .deep{background:#fff;border:1px solid #e8e8f2;padding:38px;margin:0 0 20px}
+.landing .deep:last-child{margin-bottom:0}
+.landing .mockpanel{border-radius:22px;box-shadow:none}
+.landing .faqwrap{display:grid;gap:14px}
+.landing .faqwrap details{margin:0;padding:22px 24px}
+.landing .ctaband{border-radius:28px}
+@media(max-width:1020px){
+  .landing .toolgrid,.landing .intgrid,.landing .feat,.landing .show3{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .landing .usegrid,.landing .steps4,.landing .home-stats{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media(max-width:680px){
+  .landing .sec{padding:52px 0}
+  .landing .modes,.landing .toolgrid,.landing .usegrid,.landing .intgrid,.landing .feat,.landing .steps4,.landing .show3,.landing .home-stats{grid-template-columns:1fr;gap:16px}
+  .landing .mode-card,.landing .toolcard,.landing .usecard,.landing .intcard,.landing .fcard,.landing .scard,.landing .step,.landing .stat-home-card{padding:24px;border-radius:22px}
+  .landing .deep{padding:26px 20px}
+  .landing .mode-card .lbtn,.landing .usecard .lbtn{width:100%}
+}
 </style>
 </head>
 <body>
@@ -1599,6 +1650,17 @@ input:focus,select:focus,textarea:focus{outline:none;border-color:var(--sn-viole
 
   
 
+  <section class="sec home-stats-sec" aria-label="WarmWire at a glance">
+    <div class="lwrap">
+      <div class="home-stats">
+        <article class="stat-home-card"><div class="sic">🧩</div><div class="snum">4</div><h3>Separate services</h3><p>Vendor, Client, Blog Research aur SEO Finder — har workspace ka data bilkul alag.</p></article>
+        <article class="stat-home-card"><div class="sic">🛠️</div><div class="snum">6</div><h3>Tools in one platform</h3><p>Scraper, blog research, warmup, campaigns, follow-ups aur autopilot ek hi jagah.</p></article>
+        <article class="stat-home-card"><div class="sic">🔥</div><div class="snum">14 din</div><h3>Warmup ramp-up</h3><p>Naya inbox ahista ahista garam hota hai taake reputation aur deliverability safe rahe.</p></article>
+        <article class="stat-home-card"><div class="sic">⚡</div><div class="snum">5 sec</div><h3>Live dashboard update</h3><p>Campaign chalte hue sent, replies aur bounces khud update hote hain — data miss nahi hota.</p></article>
+      </div>
+    </div>
+  </section>
+
   <section class="sec mint" id="modesSec">
     <div class="lwrap">
       <div class="sec-h"><div class="eyebrow">Four workspaces</div><h2>One platform, four separate services</h2><p>Every service has its own data, scraper, campaigns, replies and deals. Nothing mixes — choose a workspace to open its dashboard.</p></div>
@@ -1673,7 +1735,7 @@ input:focus,select:focus,textarea:focus{outline:none;border-color:var(--sn-viole
             </div>
           </div>
           <h3>Domain Scraper</h3>
-          <p>Upload domains and WarmWire pulls each site&rsquo;s own public business emails &mdash; from its contact, about and team pages &mdash; no manual copy-paste.</p>
+          <p>Upload domains and WarmWire pulls each site&rsquo;s own public business emails &mdash; from its contact, about and team pages &mdash; no manual copy-paste.</p><button class="lbtn primary" style="margin-top:auto;align-self:flex-start" onclick="document.getElementById(\'modesSec\').scrollIntoView({behavior:\'smooth\'})">Open workspace &rarr;</button>
         </div>
 
         <div class="scard">
@@ -1686,7 +1748,7 @@ input:focus,select:focus,textarea:focus{outline:none;border-color:var(--sn-viole
             <div class="ava a6">V<span class="chk">&#10003;</span></div>
           </div></div>
           <h3>Verified Contacts</h3>
-          <p>Every address is MX-verified and de-duplicated, then checked against your suppression list before it ever enters a campaign.</p>
+          <p>Every address is MX-verified and de-duplicated, then checked against your suppression list before it ever enters a campaign.</p><button class="lbtn primary" style="margin-top:auto;align-self:flex-start" onclick="document.getElementById(\'modesSec\').scrollIntoView({behavior:\'smooth\'})">Open workspace &rarr;</button>
         </div>
 
         <div class="scard">
@@ -1704,7 +1766,7 @@ input:focus,select:focus,textarea:focus{outline:none;border-color:var(--sn-viole
             </div>
           </div></div>
           <h3>Outreach Automation</h3>
-          <p>Multi-inbox campaigns with warmup, sender rotation, and auto footer + unsubscribe &mdash; with every reply tracked on autopilot.</p>
+          <p>Multi-inbox campaigns with warmup, sender rotation, and auto footer + unsubscribe &mdash; with every reply tracked on autopilot.</p><button class="lbtn primary" style="margin-top:auto;align-self:flex-start" onclick="document.getElementById(\'modesSec\').scrollIntoView({behavior:\'smooth\'})">Open workspace &rarr;</button>
         </div>
 
       </div>
@@ -1759,12 +1821,12 @@ input:focus,select:focus,textarea:focus{outline:none;border-color:var(--sn-viole
   <section class="sec mint"><div class="lwrap">
     <div class="sec-h"><div class="eyebrow">Integrations</div><h2>Jo tools tum pehle se use karte ho, unhi ke saath</h2><p>Koi naya system seekhne ki zaroorat nahi — apna Gmail aur apni sheets connect karo.</p></div>
     <div class="intgrid">
-      <div class="intcard"><b>✉️ Gmail OAuth</b><p>Apna mailbox secure tareeqay se connect karo, password share kiye baghair.</p></div>
-      <div class="intcard"><b>🔐 App Password / SMTP</b><p>OAuth na ho to app password se sender add karo, pehle login verify hota hai.</p></div>
-      <div class="intcard"><b>📊 CSV &amp; Excel</b><p>Contacts import karo, outreach aur deals CSV ya Excel mein export karo.</p></div>
-      <div class="intcard"><b>📄 Google Sheets / CSV URL</b><p>Published sheet ka link do, campaign list seedha wahan se aa jayegi.</p></div>
-      <div class="intcard"><b>🛡️ Suppression &amp; Unsubscribe</b><p>Har email mein unsubscribe, opt-out wala dobara kabhi email nahi payega.</p></div>
-      <div class="intcard"><b>🔒 Encrypted credentials</b><p>Tokens aur app passwords encrypted save hote hain, plain text mein nahi.</p></div>
+      <div class="intcard"><b>✉️ Gmail OAuth</b><p>Apna mailbox secure tareeqay se connect karo, password share kiye baghair.</p><button class="lbtn" style="margin-top:auto;align-self:flex-start" onclick="openAuth('signup')">Get started &rarr;</button></div>
+      <div class="intcard"><b>🔐 App Password / SMTP</b><p>OAuth na ho to app password se sender add karo, pehle login verify hota hai.</p><button class="lbtn" style="margin-top:auto;align-self:flex-start" onclick="openAuth('signup')">Get started &rarr;</button></div>
+      <div class="intcard"><b>📊 CSV &amp; Excel</b><p>Contacts import karo, outreach aur deals CSV ya Excel mein export karo.</p><button class="lbtn" style="margin-top:auto;align-self:flex-start" onclick="openAuth('signup')">Get started &rarr;</button></div>
+      <div class="intcard"><b>📄 Google Sheets / CSV URL</b><p>Published sheet ka link do, campaign list seedha wahan se aa jayegi.</p><button class="lbtn" style="margin-top:auto;align-self:flex-start" onclick="openAuth('signup')">Get started &rarr;</button></div>
+      <div class="intcard"><b>🛡️ Suppression &amp; Unsubscribe</b><p>Har email mein unsubscribe, opt-out wala dobara kabhi email nahi payega.</p><button class="lbtn" style="margin-top:auto;align-self:flex-start" onclick="openAuth('signup')">Get started &rarr;</button></div>
+      <div class="intcard"><b>🔒 Encrypted credentials</b><p>Tokens aur app passwords encrypted save hote hain, plain text mein nahi.</p><button class="lbtn" style="margin-top:auto;align-self:flex-start" onclick="openAuth('signup')">Get started &rarr;</button></div>
     </div>
   </div></section>
 
@@ -1784,12 +1846,12 @@ input:focus,select:focus,textarea:focus{outline:none;border-color:var(--sn-viole
     <div class="lwrap">
       <div class="sec-h"><div class="eyebrow">Everything included</div><h2>Deliverability &amp; compliance, built in</h2></div>
       <div class="feat">
-        <div class="fcard"><div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="#17b26a" stroke-width="2"><path d="M12 3c1.5 3-1.5 4 0 7 3-2 3-5 3-5 1.5 2 3 3.5 3 7a6 6 0 11-12 0c0-2 1-3.5 2-5 .5 2 2 2 2 2-1-3 0-4 2-6z"/></svg></div><h4>Inbox warmup</h4><p>Gradual ramp-up builds sender reputation so campaigns land in the inbox.</p></div>
-        <div class="fcard"><div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="#17b26a" stroke-width="2"><path d="M9 12l2 2 4-4"/><path d="M12 3l7 4v5c0 4-3 7-7 9-4-2-7-5-7-9V7z"/></svg></div><h4>Built-in compliance</h4><p>Every email carries your real identity, address, reason, and a working unsubscribe.</p></div>
-        <div class="fcard"><div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="#17b26a" stroke-width="2"><path d="M21 15a4 4 0 01-4 4H8l-5 3V6a4 4 0 014-4h9a4 4 0 014 4z"/></svg></div><h4>Reply &amp; opt-out handling</h4><p>&ldquo;Not interested / remove me&rdquo; replies auto-suppress the contact &mdash; never emailed again.</p></div>
-        <div class="fcard"><div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="#17b26a" stroke-width="2"><path d="M4 4h16v16H4z"/><path d="M4 8l8 5 8-5"/></svg></div><h4>Multiple senders</h4><p>Round-robin across your own inboxes for load-balancing &mdash; never to evade limits.</p></div>
-        <div class="fcard"><div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="#17b26a" stroke-width="2"><path d="M4 19V5M4 19h16M8 15l3-4 3 2 4-6"/></svg></div><h4>Live analytics</h4><p>Sent, opened, replied, failed, unsubscribed, not-interested &mdash; all in one place.</p></div>
-        <div class="fcard"><div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="#17b26a" stroke-width="2"><path d="M18 6L6 18M6 6l12 12"/></svg></div><h4>Suppression list</h4><p>Opted-out and bounced addresses are permanently excluded from every future send.</p></div>
+        <div class="fcard"><div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="#17b26a" stroke-width="2"><path d="M12 3c1.5 3-1.5 4 0 7 3-2 3-5 3-5 1.5 2 3 3.5 3 7a6 6 0 11-12 0c0-2 1-3.5 2-5 .5 2 2 2 2 2-1-3 0-4 2-6z"/></svg></div><h4>Inbox warmup</h4><p>Gradual ramp-up builds sender reputation so campaigns land in the inbox.</p><button class="lbtn" style="margin-top:auto;align-self:flex-start" onclick="openAuth('signup')">Get started &rarr;</button></div>
+        <div class="fcard"><div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="#17b26a" stroke-width="2"><path d="M9 12l2 2 4-4"/><path d="M12 3l7 4v5c0 4-3 7-7 9-4-2-7-5-7-9V7z"/></svg></div><h4>Built-in compliance</h4><p>Every email carries your real identity, address, reason, and a working unsubscribe.</p><button class="lbtn" style="margin-top:auto;align-self:flex-start" onclick="openAuth('signup')">Get started &rarr;</button></div>
+        <div class="fcard"><div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="#17b26a" stroke-width="2"><path d="M21 15a4 4 0 01-4 4H8l-5 3V6a4 4 0 014-4h9a4 4 0 014 4z"/></svg></div><h4>Reply &amp; opt-out handling</h4><p>&ldquo;Not interested / remove me&rdquo; replies auto-suppress the contact &mdash; never emailed again.</p><button class="lbtn" style="margin-top:auto;align-self:flex-start" onclick="openAuth('signup')">Get started &rarr;</button></div>
+        <div class="fcard"><div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="#17b26a" stroke-width="2"><path d="M4 4h16v16H4z"/><path d="M4 8l8 5 8-5"/></svg></div><h4>Multiple senders</h4><p>Round-robin across your own inboxes for load-balancing &mdash; never to evade limits.</p><button class="lbtn" style="margin-top:auto;align-self:flex-start" onclick="openAuth('signup')">Get started &rarr;</button></div>
+        <div class="fcard"><div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="#17b26a" stroke-width="2"><path d="M4 19V5M4 19h16M8 15l3-4 3 2 4-6"/></svg></div><h4>Live analytics</h4><p>Sent, opened, replied, failed, unsubscribed, not-interested &mdash; all in one place.</p><button class="lbtn" style="margin-top:auto;align-self:flex-start" onclick="openAuth('signup')">Get started &rarr;</button></div>
+        <div class="fcard"><div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="#17b26a" stroke-width="2"><path d="M18 6L6 18M6 6l12 12"/></svg></div><h4>Suppression list</h4><p>Opted-out and bounced addresses are permanently excluded from every future send.</p><button class="lbtn" style="margin-top:auto;align-self:flex-start" onclick="openAuth('signup')">Get started &rarr;</button></div>
       </div>
     </div>
   </section>
