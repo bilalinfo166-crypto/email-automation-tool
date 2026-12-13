@@ -1424,6 +1424,80 @@ input,select,textarea{border-radius:12px!important}
 .landing .ctaband{background:#14142b;border-radius:28px}
 @media(max-width:900px){.landing .lnav{display:none}.landing .hero{padding:52px 18px 40px!important}.landing .hero h1{font-size:40px}.landing .sec{padding:64px 0}.landing .sec-h h2{font-size:32px}}
 @media(max-width:560px){.landing .lhead{padding:13px 16px}.landing .hero h1{font-size:34px}.landing .hero>p{font-size:16px}.landing .lwrap{padding:0 18px}}
+
+/* ===== SNOV STYLE EVERYWHERE: every service page, every section =====
+   One design language for the whole tool -- home, Vendor, Client,
+   Blog Research, SEO Finder, scraper, warmup, campaigns, replies,
+   deals, senders, templates, analytics, autopilot, settings. */
+:root{--sn-navy:#14142b;--sn-violet:#6c5ce7;--sn-violet2:#8b5cf6;--sn-soft:#f6f6fb;--sn-line:#e8e8f2}
+body{background:#f7f7fc}
+.content{padding:22px 26px 34px;max-width:1440px;margin:0 auto;width:100%}
+.topbar{background:rgba(255,255,255,.92);backdrop-filter:blur(10px);border-bottom:1px solid var(--sn-line)}
+.topbar h1,#pageTitle{color:var(--sn-navy);letter-spacing:-.02em;font-weight:800}
+#pageSub{color:#55556b}
+.side{background:linear-gradient(180deg,#14142b,#1d1b45)}
+.nav{border-radius:12px;font-weight:600}
+.nav:hover{background:rgba(255,255,255,.08)}
+.nav.on{background:linear-gradient(120deg,rgba(108,92,231,.95),rgba(139,92,246,.85));color:#fff;box-shadow:0 12px 24px -12px rgba(108,92,231,.8)}
+.nav.on::before{display:none}
+.card,.ch,.camp-creator{background:#fff;border:1px solid var(--sn-line);border-radius:20px;box-shadow:0 18px 42px -34px rgba(20,20,43,.35)}
+.ch-head h3,.card h3{color:var(--sn-navy);letter-spacing:-.01em}
+.hint{color:#77778f}
+.btn{border-radius:999px;font-weight:700;border-color:var(--sn-line)}
+.btn:hover{border-color:#cfc8f5;background:#f3efff;color:#5748c9}
+.btn.primary{background:var(--sn-violet);border-color:var(--sn-violet);color:#fff}
+.btn.primary:hover{background:#5a4bd1;color:#fff}
+input,select,textarea{border:1.5px solid var(--sn-line)!important;border-radius:12px!important;background:#fff}
+input:focus,select:focus,textarea:focus{outline:none;border-color:var(--sn-violet)!important;box-shadow:0 0 0 4px rgba(108,92,231,.14)}
+.pill{border-radius:999px;font-weight:800}
+.pill.b{background:#efedfd;color:#5748c9}.pill.g{background:#dcfce7;color:#15803d}
+.pill.a{background:#fef3c7;color:#b45309}.pill.r{background:#fee2e2;color:#b91c1c}
+.kpi,.stat-card{border-radius:18px;border:1px solid var(--sn-line);box-shadow:none}
+.kpi .val{color:var(--sn-navy);letter-spacing:-.02em}
+.srow{border-radius:12px}
+.srow:hover{background:#f6f6fb}
+.srow.head{color:#8a8aa8;background:#fff}
+.note{background:#faf8ff;border:1px solid #e9e2ff;border-radius:16px;color:#3f3d63}
+.cc-num{background:var(--sn-violet)!important}
+.cc-sender-chip{border-radius:999px}
+.cc-sender-chip.on{background:#efedfd;border-color:var(--sn-violet);color:#5748c9}
+.cc-btn-primary{background:var(--sn-violet);border-radius:999px}
+.drawer{border-radius:24px 0 0 24px}
+.tiles .tile{border-radius:16px;border:1px solid var(--sn-line);background:var(--sn-soft)}
+.home-hero{border-radius:24px}
+.frow .ftrack{height:30px;border-radius:999px;background:#f0eefb}
+.frow .ffill{border-radius:999px;background:linear-gradient(90deg,var(--sn-violet),var(--sn-violet2))}
+.home-chart{background:repeating-linear-gradient(180deg,transparent 0,transparent 44px,#ececf6 44px,#ececf6 45px);border-bottom:2px solid #e2e2f0}
+.home-bar .c1{background:linear-gradient(180deg,#34d399,#059669)}
+.home-bar .c2{background:linear-gradient(180deg,#8b5cf6,#6c5ce7)}
+/* Campaign cards -- Snov-style proper campaign list */
+.camp-summary{display:grid;grid-template-columns:repeat(5,1fr);gap:12px;margin-bottom:16px}
+.camp-sum{background:#fff;border:1px solid var(--sn-line);border-radius:18px;padding:16px 18px}
+.camp-sum .l{font-size:11px;font-weight:800;letter-spacing:.07em;text-transform:uppercase;color:#8a8aa8}
+.camp-sum .v{font-size:28px;font-weight:800;color:var(--sn-navy);letter-spacing:-.02em;line-height:1.2;font-variant-numeric:tabular-nums}
+.camp-sum .s{font-size:12px;color:#77778f}
+.camp-card{background:#fff;border:1px solid var(--sn-line);border-radius:20px;padding:20px 22px;margin-top:14px;box-shadow:0 18px 42px -36px rgba(20,20,43,.4);transition:.18s}
+.camp-card:hover{border-color:#d9d2fb;box-shadow:0 26px 54px -38px rgba(108,92,231,.5)}
+.camp-top{display:flex;justify-content:space-between;gap:14px;align-items:flex-start;flex-wrap:wrap}
+.camp-name{font-size:17px;font-weight:800;color:var(--sn-navy);letter-spacing:-.01em;cursor:pointer}
+.camp-name:hover{color:var(--sn-violet)}
+.camp-meta{font-size:12.5px;color:#77778f;margin-top:3px}
+.camp-actions{display:flex;gap:7px;flex-wrap:wrap}
+.camp-prog{margin:16px 0 6px}
+.camp-prog .bar{height:10px;background:#efedfd;border-radius:999px;overflow:hidden}
+.camp-prog .bar i{display:block;height:100%;border-radius:999px;background:linear-gradient(90deg,#6c5ce7,#d946ef);transition:width .6s}
+.camp-prog .lab{display:flex;justify-content:space-between;font-size:12px;color:#77778f;margin-top:6px;font-variant-numeric:tabular-nums}
+.camp-funnel{display:grid;grid-template-columns:repeat(5,1fr);gap:10px;margin-top:14px}
+.camp-stat{background:var(--sn-soft);border:1px solid var(--sn-line);border-radius:14px;padding:12px 14px;text-align:left}
+.camp-stat .l{font-size:10.5px;font-weight:800;letter-spacing:.07em;text-transform:uppercase}
+.camp-stat .v{font-size:21px;font-weight:800;color:var(--sn-navy);font-variant-numeric:tabular-nums;line-height:1.25}
+.camp-stat .r{font-size:11.5px;color:#77778f;font-variant-numeric:tabular-nums}
+.camp-empty{padding:34px 20px;text-align:center;color:#8a8aa8}
+.camp-empty b{display:block;font-size:16px;color:var(--sn-navy);margin-bottom:5px}
+.det-funnel{display:flex;flex-direction:column;gap:9px;margin:6px 0 4px}
+.det-chart{display:flex;align-items:end;gap:8px;height:150px;padding:14px 4px 0;background:repeating-linear-gradient(180deg,transparent 0,transparent 36px,#ececf6 36px,#ececf6 37px);border-bottom:2px solid #e2e2f0}
+@media(max-width:900px){.camp-summary{grid-template-columns:repeat(2,1fr)}.camp-funnel{grid-template-columns:repeat(2,1fr)}.content{padding:16px 14px 28px}}
+@media(max-width:520px){.camp-funnel{grid-template-columns:1fr 1fr}.camp-card{padding:16px}}
 </style>
 </head>
 <body>
@@ -2274,12 +2348,10 @@ input,select,textarea{border-radius:12px!important}
         </div>
 
         <!-- CAMPAIGN LIST -->
-        <div class="card ch" style="margin-top:18px">
-          <div class="ch-head"><h3>Your campaigns</h3><span class="pill b">live</span></div>
-          <div class="slist">
-            <div class="srow head" style="grid-template-columns:1.4fr .8fr .5fr .5fr .5fr .6fr .8fr"><span>Campaign</span><span>From</span><span>Sent</span><span>Opened</span><span>Replied</span><span>Status</span><span>Actions</span></div>
-            <div id="campRows"></div>
-          </div>
+        <div style="margin-top:22px">
+          <div class="ch-head" style="margin-bottom:12px"><div><h3 style="margin:0;font-size:19px">Your campaigns</h3><div style="font-size:12.5px;color:var(--muted);margin-top:2px">Is service ki campaigns — progress, funnel aur rates live update hote hain</div></div><span class="pill b" id="campLive">live · auto-update</span></div>
+          <div class="camp-summary" id="campSummary"></div>
+          <div id="campRows"></div>
         </div>
       </section>
 
@@ -2782,28 +2854,52 @@ function renderCampaigns(){
     }
   }).catch(()=>{});
   apiCall('/crm/campaign/list?mode='+dataMode()).then(camps=>{
-    // Sidebar badge: how many campaigns this dashboard has run so far
+    camps=camps||[];
     var nc=document.getElementById('navCampaigns');
-    if(nc) nc.textContent=(camps||[]).length;
+    if(nc) nc.textContent=camps.length;
+    var live=document.getElementById('campLive');
+    if(live) live.textContent='live · updated '+new Date().toLocaleTimeString();
+    var sum=document.getElementById('campSummary');
+    if(sum){
+      var tSent=0,tRep=0,tBnc=0,tAtt=0,sending=0;
+      camps.forEach(function(c){tSent+=c.delivered||0;tRep+=c.replied||0;tBnc+=c.bounced||0;tAtt+=c.attempted||0;if(c.status==='sending')sending++;});
+      var rr=tSent?Math.round(tRep/tSent*1000)/10:0, br=tAtt?Math.round(tBnc/tAtt*1000)/10:0;
+      sum.innerHTML=
+        '<div class="camp-sum"><div class="l">Campaigns</div><div class="v">'+fmtN(camps.length)+'</div><div class="s">'+sending+' abhi chal rahi hain</div></div>'+
+        '<div class="camp-sum"><div class="l">Delivered</div><div class="v" style="color:#059669">'+fmtN(tSent)+'</div><div class="s">inbox tak pohnchi</div></div>'+
+        '<div class="camp-sum"><div class="l">Replies</div><div class="v" style="color:#6c5ce7">'+fmtN(tRep)+'</div><div class="s">'+rr+'% reply rate</div></div>'+
+        '<div class="camp-sum"><div class="l">Bounced</div><div class="v" style="color:#dc2626">'+fmtN(tBnc)+'</div><div class="s">'+br+'% bounce rate</div></div>'+
+        '<div class="camp-sum"><div class="l">Pending</div><div class="v" style="color:#d97706">'+fmtN(camps.reduce(function(a,c){return a+(c.pending||0);},0))+'</div><div class="s">bhejni baqi hain</div></div>';
+    }
     var el=document.getElementById('campRows');
     if(!el) return;
-    el.innerHTML=camps.map(c=>
-      '<div class="srow" style="grid-template-columns:1.4fr .8fr .5fr .5fr .5fr .5fr .8fr;cursor:default">'+
-      '<div><div style="font-weight:600">'+c.name+'</div><div style="font-size:10px;color:var(--muted)">'+(c.autopilot?'\u26a1 Autopilot \u00b7 ':'')+(c.scheduled_time?'\u23f0 '+c.scheduled_time.split('T')[0]+' '+(c.scheduled_time.split('T')[1]||'').slice(0,5):'manual')+'</div></div>'+
-      '<div style="font-size:11px;color:var(--brand)">'+(c.senders==='all'||!c.senders?'All':c.senders.split(',').map(e=>e.split('@')[0]).join(', '))+'</div>'+
-      '<div style="color:var(--green);font-weight:600">'+c.sent+'</div>'+
-      '<div style="color:var(--brand)">'+c.opened+'</div>'+
-      '<div style="color:#2B4BF2">'+c.replied+'</div>'+
-      '<div><span class="pill '+(c.status==='completed'?'g':c.status==='sending'?'b':c.status==='scheduled'?'a':'')+'">'+c.status+'</span></div>'+
-      '<div style="display:flex;gap:4px">'+
-        (c.status==='sending'?
-          '<button class="btn sm" onclick="stopCamp('+c.id+')" style="padding:4px 8px;font-size:11px;color:var(--red)">Stop</button>':
-          '<button class="btn sm" onclick="startCamp('+c.id+')" style="padding:4px 8px;font-size:11px;background:var(--green);color:#fff">Start</button>')+
-        '<button class="btn sm" onclick="deleteCamp('+c.id+')" style="padding:4px 8px;font-size:11px;color:var(--red)">\u2715</button>'+
-      '</div></div>'
-    ).join('')||'<div style="padding:14px;color:var(--faint)">No campaigns yet. Create one above.</div>';
+    if(!camps.length){el.innerHTML='<div class="camp-card camp-empty"><b>Abhi koi campaign nahi hai</b>Upar se pehli campaign banao — progress, funnel aur replies yahan live nazar aayenge.</div>';return;}
+    el.innerHTML=camps.map(function(c){
+      var statusPill=c.status==='sending'?'b':c.status==='completed'?'g':c.status==='scheduled'?'a':'';
+      var when=c.scheduled_time?('Scheduled '+escH(c.scheduled_time.split('T')[0])+' '+escH((c.scheduled_time.split('T')[1]||'').slice(0,5))):'Manual';
+      var from=(c.senders==='all'||!c.senders)?'All senders':c.senders.split(',').map(function(e){return escH(e.split('@')[0]);}).join(', ');
+      var stat=function(l,v,r,col){return '<div class="camp-stat"><div class="l" style="color:'+col+'">'+l+'</div><div class="v">'+fmtN(v)+'</div><div class="r">'+r+'</div></div>';};
+      return '<div class="camp-card">'+
+        '<div class="camp-top"><div><div class="camp-name" onclick="openCampaign('+c.id+')">'+escH(c.name)+'</div>'+
+        '<div class="camp-meta">'+(c.autopilot?'⚡ Autopilot · ':'')+when+' · From: '+from+(c.category?' · '+escH(c.category):'')+' · Gap '+(c.min_delay||c.delay||0)+'–'+(c.max_delay||c.delay||0)+'s</div></div>'+
+        '<div class="camp-actions"><span class="pill '+statusPill+'">'+escH(c.status)+'</span>'+
+        '<button class="btn sm" onclick="openCampaign('+c.id+')">Detail</button>'+
+        (c.status==='sending'
+          ?'<button class="btn sm" onclick="stopCamp('+c.id+')" style="color:var(--red)">Stop</button>'
+          :'<button class="btn sm primary" onclick="startCamp('+c.id+')">Start</button>')+
+        '<button class="btn sm" onclick="deleteCamp('+c.id+')" style="color:var(--red)" title="Delete">✕</button></div></div>'+
+        '<div class="camp-prog"><div class="bar"><i style="width:'+Math.min(100,c.progress||0)+'%"></i></div>'+
+        '<div class="lab"><span>'+fmtN(c.attempted)+' of '+fmtN(c.target)+' attempted</span><span><b>'+(c.progress||0)+'%</b> · '+fmtN(c.pending)+' pending</span></div></div>'+
+        '<div class="camp-funnel">'+
+          stat('Delivered',c.delivered,(c.delivery_rate||0)+'% of attempted','#059669')+
+          stat('Opened',c.opened,(c.open_rate||0)+'% of delivered','#2563eb')+
+          stat('Replied',c.replied,(c.reply_rate||0)+'% of delivered','#6c5ce7')+
+          stat('Bounced',c.bounced,(c.bounce_rate||0)+'% of attempted','#dc2626')+
+          stat('Pending',c.pending,'bhejni baqi','#d97706')+
+        '</div></div>';
+    }).join('');
   }).catch(()=>{
-    var el=document.getElementById('campRows'); if(el) el.innerHTML='<div style="padding:14px;color:var(--faint)">No campaigns yet.</div>';
+    var el=document.getElementById('campRows'); if(el) el.innerHTML='<div class="camp-card camp-empty"><b>Campaigns load nahi ho sakin</b>Server check karo, phir page refresh karo.</div>';
   });
 }
 function updateEstimate(){
@@ -3122,33 +3218,60 @@ function toggleWarmup(sid,el){
 }
 
 function openCampaign(id){
-  const c=campaigns.find(x=>x.id===id); if(!c)return;
-  const chips=c.senderIds.map(sid=>{const s=senders.find(x=>x.id===sid);return s?'<div class="chip-av" style="background:'+s.color+'" title="'+s.email+'">'+initials(s.name)+'</div>':'';}).join('');
-  const log=buildLog(c,26);
-  const delivered=Math.round(c.sent*0.97), opened=Math.round(c.sent*0.48);
-  document.getElementById('drawerHead').innerHTML=
-    '<div class="av" style="background:'+c.color+'"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="#fff" stroke-width="2"><path d="M3 11l18-7-7 18-2.5-7.5L3 11z"/></svg></div>'+
-    '<div><div class="em">'+c.name+'<small>'+c.sheet+'.gsheet · '+c.days+' · '+c.hours+' '+c.tz+'</small></div></div>'+
-    '<span class="pill '+c.pill+'" style="margin-left:8px">'+c.status+'</span>'+
-    '<div class="dclose" onclick="closeAll()"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6L6 18M6 6l12 12"/></svg></div>';
-  document.getElementById('drawerBody').innerHTML=
-    '<div class="dsec-h">Sending from</div>'+
-    '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">'+(c.senderIds.length?('<div class="chips">'+chips+'</div>'+c.senderIds.map(sid=>{const s=senders.find(x=>x.id===sid);return '<span class="pill b" style="cursor:pointer" onclick="openSender(\''+sid+'\')">'+s.email.split('@')[0]+'</span>';}).join('')) : '<span class="pill r">No senders assigned</span>')+'</div>'+
-    '<div class="dsec-h">Performance</div>'+
-    '<div class="tiles">'+
-      '<div class="tile"><small>Sent</small><b>'+c.sent.toLocaleString()+'</b><span class="sub">'+c.days+'</span></div>'+
-      '<div class="tile"><small>Delivered</small><b>'+delivered.toLocaleString()+'</b><span class="sub">97.0%</span></div>'+
-      '<div class="tile"><small style="color:var(--green)">Inbox</small><b style="color:var(--green)">'+c.inbox+'</b><span class="sub">placement</span></div>'+
-      '<div class="tile"><small>Opened</small><b>'+opened.toLocaleString()+'</b><span class="sub">48%</span></div>'+
-      '<div class="tile"><small style="color:var(--green)">Replies</small><b style="color:var(--green)">'+c.replies+'</b><span class="sub">'+(c.replies/Math.max(1,c.sent)*100).toFixed(1)+'%</span></div>'+
-      '<div class="tile"><small>Send window</small><b style="font-size:15px;margin-top:10px">'+c.hours+'</b><span class="sub">'+c.tz+' · 15–40s gap</span></div>'+
-    '</div>'+
-    '<div class="dsec-h">Sending log — kaunse mails, kis sender se, kis waqt</div>'+
-    (log.length?('<div class="log-wrap"><div class="log-scroll"><table class="logtable"><thead><tr><th>Time</th><th>Recipient</th><th>Sender</th><th>Template</th><th>Status</th></tr></thead><tbody>'+
-      log.map(r=>'<tr><td class="tm">'+r.time+'</td><td><div class="rc">'+r.recipient+'</div><div class="sd">'+r.name+' · '+r.company+'</div></td><td class="sd" style="white-space:nowrap"><span class="chip-av" style="width:18px;height:18px;font-size:9px;display:inline-grid;vertical-align:middle;background:'+r.sender.color+';margin-right:6px">'+initials(r.sender.name)+'</span>'+r.sender.email.split('@')[0]+'</td><td class="sd">'+r.template.split(' · ')[0]+'</td><td><span class="st-dot"><span class="d" style="background:'+r.status[1]+'"></span>'+r.status[0]+'</span></td></tr>').join('')+
-      '</tbody></table></div></div><p style="font-size:11.5px;color:var(--faint);margin-top:10px">Showing most recent 26 sends · '+c.sent.toLocaleString()+' total. Each send is spaced 15–40s and rotates senders + templates.</p>')
-      : '<p style="font-size:12.5px;color:var(--faint)">Campaign paused — no active sends. Assign senders to resume.</p>');
+  document.getElementById('drawerHead').innerHTML='<div class="em">Campaign detail<small>Loading real data…</small></div><div class="dclose" onclick="closeAll()"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6L6 18M6 6l12 12"/></svg></div>';
+  document.getElementById('drawerBody').innerHTML='<div class="home-empty">Loading…</div>';
   openDrawer();
+  apiCall('/crm/campaign/'+id+'/detail?mode='+dataMode()).then(function(d){
+    if(!d||d.error){document.getElementById('drawerBody').innerHTML='<div class="home-empty">Ye campaign is service mein nahi mili.</div>';return;}
+    var st=d.stats||{};
+    var statusPill=d.status==='sending'?'b':d.status==='completed'?'g':d.status==='scheduled'?'a':'';
+    document.getElementById('drawerHead').innerHTML=
+      '<div class="av" style="background:linear-gradient(135deg,#6c5ce7,#d946ef)"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="#fff" stroke-width="2"><path d="M3 11l18-7-7 18-2.5-7.5L3 11z"/></svg></div>'+
+      '<div><div class="em">'+escH(d.name)+'<small>'+escH(d.mode)+' service · '+(d.autopilot?'Autopilot · ':'')+'gap '+(d.min_delay||0)+'–'+(d.max_delay||0)+'s · batch '+fmtN(d.batch)+'</small></div></div>'+
+      '<span class="pill '+statusPill+'" style="margin-left:8px">'+escH(d.status)+'</span>'+
+      '<div class="dclose" onclick="closeAll()"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6L6 18M6 6l12 12"/></svg></div>';
+    var tile=function(l,v,sub,col){return '<div class="tile"><small'+(col?' style="color:'+col+'"':'')+'>'+l+'</small><b'+(col?' style="color:'+col+'"':'')+'>'+fmtN(v)+'</b><span class="sub">'+sub+'</span></div>';};
+    var series=d.series_7d||[];
+    var maxV=Math.max(1,...series.map(function(x){return Math.max(x.sent,x.replied,x.bounced);}));
+    var chart=series.length?series.map(function(x){
+      return '<div class="home-bar" title="'+escH(x.date)+' · Sent '+x.sent+' · Replies '+x.replied+' · Bounced '+x.bounced+'"><span class="n">'+x.sent+'/'+x.replied+'</span>'+
+        '<div class="cols"><div class="c1" style="height:'+Math.max(3,Math.round(x.sent/maxV*100))+'%"></div>'+
+        '<div class="c2" style="height:'+Math.max(3,Math.round(x.replied/maxV*100))+'%"></div></div>'+
+        '<span class="d">'+escH(x.day)+'</span></div>';}).join('')
+      :'<div class="home-empty">7 din ka data nahi hai.</div>';
+    var senders=(d.sender_breakdown||[]).length?d.sender_breakdown.map(function(r){
+      return '<div class="srow" style="grid-template-columns:1.6fr .6fr .6fr .6fr;cursor:default"><div style="font-weight:600">'+escH(r.email)+'</div><div>'+fmtN(r.sent)+' sent</div><div style="color:#6c5ce7">'+fmtN(r.replied)+' replies</div><div style="color:#dc2626">'+fmtN(r.bounced)+' bounced</div></div>';}).join('')
+      :'<div class="home-empty">Abhi kisi sender se email nahi gayi.</div>';
+    var recent=(d.recent||[]).length?d.recent.map(function(r){
+      var when=r.sent_at?new Date(r.sent_at+'Z').toLocaleString():'';
+      return '<tr><td class="tm">'+escH(when)+'</td><td><div class="rc">'+escH(r.email)+'</div><div class="sd">'+escH(r.domain)+'</div></td><td class="sd">'+escH(r.sender)+'</td><td><span class="pill '+(r.status==='replied'?'g':r.status==='bounced'?'r':r.status==='opened'?'b':'a')+'">'+escH(r.status)+'</span></td><td class="sd">'+fmtN(r.followups)+' follow-ups</td></tr>';}).join('')
+      :'<tr><td colspan="5" style="color:var(--faint)">Abhi koi email nahi gayi.</td></tr>';
+    document.getElementById('drawerBody').innerHTML=
+      '<div class="dsec-h">Performance — asal data</div><div class="tiles">'+
+        tile('Target',st.target,'total bhejni hain')+
+        tile('Attempted',st.attempted,(st.progress||0)+'% progress','#6c5ce7')+
+        tile('Delivered',st.delivered,(st.delivery_rate||0)+'% of attempted','#059669')+
+        tile('Opened',st.opened,(st.open_rate||0)+'% of delivered','#2563eb')+
+        tile('Replied',st.replied,(st.reply_rate||0)+'% of delivered','#6c5ce7')+
+        tile('Bounced',st.bounced,(st.bounce_rate||0)+'% of attempted','#dc2626')+
+      '</div>'+
+      '<div class="dsec-h">Email funnel</div><div class="det-funnel">'+
+        funnelRow('Reserved list',st.reserved,st.reserved,'#98a2b3','')+
+        funnelRow('Attempted',st.attempted,st.reserved,'#4a86e8','of list')+
+        funnelRow('Delivered',st.delivered,st.attempted,'#059669','of attempted')+
+        funnelRow('Opened',st.opened,st.delivered,'#2563eb','of delivered')+
+        funnelRow('Replied',st.replied,st.delivered,'#6c5ce7','of delivered')+
+        funnelRow('Bounced',st.bounced,st.attempted,'#dc2626','of attempted')+
+        funnelRow('Pending',st.pending,st.reserved,'#d97706','of list')+
+      '</div>'+
+      '<div class="dsec-h">Pichle 7 din — Sent / Replies</div><div class="det-chart">'+chart+'</div>'+
+      '<div class="dsec-h">Senders</div>'+senders+
+      '<div class="dsec-h">Recent activity</div>'+
+      '<div class="log-wrap"><div class="log-scroll"><table class="logtable"><thead><tr><th>Time</th><th>Recipient</th><th>Sender</th><th>Status</th><th>Follow-ups</th></tr></thead><tbody>'+recent+'</tbody></table></div></div>'+
+      '<p style="font-size:11.5px;color:var(--faint);margin-top:10px">Sab numbers is campaign ke asal records se hain — dusri service ka data is mein mix nahi hota. Dashboard har 5 second khud update hota hai.</p>';
+  }).catch(function(){
+    document.getElementById('drawerBody').innerHTML='<div class="home-empty">Detail load nahi ho saki — server check karo.</div>';
+  });
 }
 
 // ---------- ADD SENDER MODAL ----------
