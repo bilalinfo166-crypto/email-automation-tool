@@ -26,12 +26,12 @@ def build_queue(db: Session, campaign_id: int) -> dict:
     if not c:
         raise ValueError("Campaign not found")
 
-    senders = db.query(Sender).all()
+    senders = db.query(Sender).filter(Sender.mode == c.mode).all()
     if not senders:
         raise ValueError("No senders connected. Add at least one sender first.")
 
     already = {q.contact_id for q in db.query(QueueItem).filter(QueueItem.campaign_id == campaign_id)}
-    contacts = db.query(Contact).all()
+    contacts = db.query(Contact).filter(Contact.mode == c.mode).all()
 
     added = skipped_supp = skipped_dupe = 0
     rr = 0
