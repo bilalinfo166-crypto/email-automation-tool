@@ -187,7 +187,7 @@ def _startup():
     # local machine because the server connects OUT to Gmail (no public URL needed).
     try:
         from . import reply_tracker
-        reply_tracker.start(interval_minutes=10)
+        reply_tracker.start(interval_minutes=2)
     except Exception as e:
         print(f"[ReplyTracker] Could not start: {e}")
 
