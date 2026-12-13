@@ -160,6 +160,7 @@ class OutreachEntry(Base):
     )
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     mode: Mapped[str] = mapped_column(String, default="vendor", index=True)
+    campaign_id: Mapped[int] = mapped_column(Integer, default=0, index=True)  # 0=unassigned; reserved at campaign start
     category: Mapped[str] = mapped_column(String, default="")   # for Gmail label / grouping
     email: Mapped[str] = mapped_column(String, index=True)
     domain: Mapped[str] = mapped_column(String, default="")
