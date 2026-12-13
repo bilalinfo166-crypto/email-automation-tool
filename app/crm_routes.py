@@ -1317,26 +1317,136 @@ def create_campaign(
             "gap": f"{min_delay}-{max_delay}s random"}
 
 
+def _campaign_stats(db, c):
+    """Real per-campaign numbers from the campaign's own reserved rows.
+
+    OutreachEntry.campaign_id is stamped when a campaign reserves its list,
+    so every count below belongs to THIS campaign in THIS service only --
+    vendor/client/blog numbers can never mix. EventLog is only a fallback
+    for very old campaigns whose rows were never stamped.
+    """
+    from .crm_models import EventLog, OutreachEntry
+    q = db.query(OutreachEntry).filter(
+        OutreachEntry.campaign_id == c.id, OutreachEntry.mode == c.mode)
+    reserved = q.count()
+    def n(*statuses):
+        return q.filter(OutreachEntry.status.in_(list(statuses))).count()
+    pending = n("pending", "queued", "sending")
+    delivered = n("sent", "opened", "replied")
+    opened = q.filter(OutreachEntry.opened_at.isnot(None)).count()
+    replied = n("replied")
+    bounced = n("bounced")
+    invalid = n("invalid", "unsubscribed")
+    attempted = delivered + bounced
+    if reserved == 0:
+        # Old campaign: fall back to its event log so history still shows.
+        eq = db.query(EventLog).filter(EventLog.campaign_id == c.id)
+        delivered = eq.filter(EventLog.type == "sent").count()
+        opened = eq.filter(EventLog.type == "opened").count()
+        replied = eq.filter(EventLog.type == "replied").count()
+        bounced = eq.filter(EventLog.type == "failed").count()
+        attempted = delivered + bounced
+        reserved = attempted
+    target = c.total_target or reserved
+    def rate(a, b):
+        return round(a / b * 100, 1) if b else 0.0
+    return {
+        "reserved": reserved, "pending": pending, "attempted": attempted,
+        "sent": delivered, "delivered": delivered, "opened": opened,
+        "replied": replied, "bounced": bounced, "failed": bounced,
+        "invalid": invalid, "target": target,
+        "progress": rate(attempted, target) if target else 0.0,
+        "delivery_rate": rate(delivered, attempted),
+        "open_rate": rate(opened, delivered),
+        "reply_rate": rate(replied, delivered),
+        "bounce_rate": rate(bounced, attempted),
+    }
+
+
 @router.get("/campaign/list")
 def list_all_campaigns(mode: str = "vendor", db: Session = Depends(get_db)):
-    """List all campaigns with full details."""
+    """List all campaigns with full details (this service only)."""
     camps = db.query(Campaign).filter(Campaign.mode == mode).order_by(Campaign.id.desc()).all()
-    from .crm_models import EventLog, QueueItem
     out = []
     for c in camps:
-        sent = db.query(EventLog).filter(EventLog.campaign_id == c.id, EventLog.type == "sent").count()
-        opened = db.query(EventLog).filter(EventLog.campaign_id == c.id, EventLog.type == "opened").count()
-        replied = db.query(EventLog).filter(EventLog.campaign_id == c.id, EventLog.type == "replied").count()
-        failed = db.query(EventLog).filter(EventLog.campaign_id == c.id, EventLog.type == "failed").count()
+        st = _campaign_stats(db, c)
         out.append({
-            "id": c.id, "name": c.name, "status": c.status,
-            "senders": c.sender_emails or "all", "target": c.total_target,
-            "sent": sent, "opened": opened, "replied": replied, "failed": failed,
+            "id": c.id, "name": c.name, "mode": c.mode, "status": c.status,
+            "senders": c.sender_emails or "all",
             "batch": c.emails_per_batch, "delay": c.delay_seconds,
+            "min_delay": c.min_delay_sec, "max_delay": c.max_delay_sec,
             "scheduled_time": c.scheduled_time, "autopilot": c.autopilot,
-            "created_at": c.created_at.isoformat() if c.created_at else ""
+            "category": c.category or "",
+            "created_at": c.created_at.isoformat() if c.created_at else "",
+            **st,
         })
     return out
+
+
+@router.get("/campaign/{campaign_id}/detail")
+def campaign_detail(campaign_id: int, mode: str = "", db: Session = Depends(get_db)):
+    """One campaign, fully: funnel, 7-day series, senders, recent activity.
+
+    Mode is checked so a campaign from another service can never be opened
+    (or counted) inside this one.
+    """
+    from datetime import datetime as _dt, timedelta as _td
+    from .crm_models import OutreachEntry
+    camp = db.get(Campaign, campaign_id)
+    if not camp or (mode and camp.mode != mode):
+        return {"error": "Campaign not found in this service"}
+    st = _campaign_stats(db, camp)
+    q = db.query(OutreachEntry).filter(
+        OutreachEntry.campaign_id == camp.id, OutreachEntry.mode == camp.mode)
+    today = _dt.utcnow().date()
+    series = []
+    for i in range(6, -1, -1):
+        d = today - _td(days=i)
+        ds = _dt(d.year, d.month, d.day); de = ds + _td(days=1)
+        series.append({
+            "day": d.strftime("%a"), "date": d.isoformat(),
+            "sent": q.filter(OutreachEntry.sent_at >= ds,
+                             OutreachEntry.sent_at < de).count(),
+            "replied": q.filter(OutreachEntry.replied_at >= ds,
+                                OutreachEntry.replied_at < de).count(),
+            "bounced": q.filter(OutreachEntry.status == "bounced",
+                                OutreachEntry.sent_at >= ds,
+                                OutreachEntry.sent_at < de).count(),
+        })
+    # Per-sender breakdown from the campaign's own rows
+    senders = {}
+    for e in q.filter(OutreachEntry.sender_email != "").all():
+        row = senders.setdefault(e.sender_email,
+                                 {"email": e.sender_email, "sent": 0,
+                                  "replied": 0, "bounced": 0})
+        if e.status in ("sent", "opened", "replied"):
+            row["sent"] += 1
+        if e.status == "replied":
+            row["replied"] += 1
+        if e.status == "bounced":
+            row["bounced"] += 1
+    recent_rows = (q.filter(OutreachEntry.sent_at.isnot(None))
+                   .order_by(OutreachEntry.sent_at.desc()).limit(25).all())
+    recent = [{
+        "email": e.email, "domain": e.domain or "", "status": e.status,
+        "sender": e.sender_email or "",
+        "sent_at": e.sent_at.isoformat() if e.sent_at else "",
+        "replied_at": e.replied_at.isoformat() if e.replied_at else "",
+        "followups": e.followup_count or 0,
+    } for e in recent_rows]
+    return {
+        "id": camp.id, "name": camp.name, "mode": camp.mode,
+        "status": camp.status, "senders": camp.sender_emails or "all",
+        "batch": camp.emails_per_batch,
+        "min_delay": camp.min_delay_sec, "max_delay": camp.max_delay_sec,
+        "scheduled_time": camp.scheduled_time, "autopilot": camp.autopilot,
+        "category": camp.category or "",
+        "created_at": camp.created_at.isoformat() if camp.created_at else "",
+        "stats": st, "series_7d": series,
+        "sender_breakdown": sorted(senders.values(),
+                                   key=lambda r: -r["sent"]),
+        "recent": recent,
+    }
 
 
 @router.post("/campaign/{campaign_id}/start")
