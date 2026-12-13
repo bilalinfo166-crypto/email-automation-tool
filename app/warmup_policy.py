@@ -114,8 +114,7 @@ def effective_target(sender, today=None) -> int:
         return 0
     target = ramp_target(day_of(sender, today))
     daily_cap = getattr(sender, "daily_cap", 0) or 0
-    if daily_cap > 0:
-        target = min(target, int(daily_cap))
+    target = min(target, int(daily_cap))  # cap 0 = warmup bhi band
     target = min(target, WARMUP_MAX)
 
     total = getattr(sender, "total_sent", 0) or 0
@@ -145,9 +144,8 @@ def remaining_today(sender, today=None) -> int:
     already = getattr(sender, "warmup_sent_today", 0) or 0
     remaining = target - already
     daily_cap = getattr(sender, "daily_cap", 0) or 0
-    if daily_cap > 0:
-        sent_today = getattr(sender, "sent_today", 0) or 0
-        remaining = min(remaining, int(daily_cap) - sent_today)
+    sent_today = getattr(sender, "sent_today", 0) or 0
+    remaining = min(remaining, int(daily_cap) - sent_today)
     return max(0, remaining)
 
 
