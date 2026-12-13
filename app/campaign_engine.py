@@ -26,7 +26,7 @@ def build_queue(db: Session, campaign_id: int) -> dict:
     if not c:
         raise ValueError("Campaign not found")
 
-    senders = db.query(Sender).filter(Sender.mode == c.mode).all()
+    senders = db.query(Sender).filter(Sender.mode == c.mode, Sender.status.notin_(["paused", "auth_failed", "verifying", "inactive", "disabled"])).all()
     if not senders:
         raise ValueError("No senders connected. Add at least one sender first.")
 
@@ -94,8 +94,11 @@ def send_batch(db: Session, campaign_id: int, batch_size: int = 20) -> dict:
             item.status = "skipped"; item.error = "suppressed"; skipped += 1
             continue
 
+        db.refresh(sender)
+        if sender.status in ("paused", "auth_failed", "verifying", "inactive", "disabled"):
+            continue
         _reset_daily(sender)
-        if sender.sent_today >= min(sender.daily_cap, c.per_sender_daily_cap):
+        if sender.sent_today >= min(sender.daily_cap or 0, c.per_sender_daily_cap or 0):
             continue  # this sender is capped for today; leave item queued for later
 
         unsubscribe_link = f"{_base_url()}/unsubscribe?t={item.unsub_token}"
