@@ -593,8 +593,10 @@ async def warmup_health(mode: str = "", db: Session = Depends(get_db)):
     # Warmup engine running state + today's warmup total
     try:
         from . import warmup_engine
-        running = bool(getattr(warmup_engine, "_thread", None) and
-                       warmup_engine._thread.is_alive())
+        # Ask the engine itself; it used to expose the thread as
+        # _warmup_thread while this checked _thread, so "running"
+        # was always False here even mid-cycle.
+        running = bool(warmup_engine.warmup_status().get("running"))
     except Exception:
         running = False
     warm_today = sum(r["warmup_sent_today"] for r in rows)
