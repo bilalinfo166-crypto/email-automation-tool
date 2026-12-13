@@ -81,7 +81,7 @@ def _verified_senders(db, mode, settings):
     from .database import Sender
     q = db.query(Sender).filter(
         Sender.mode == mode,
-        Sender.status.notin_(["auth_failed", "verifying"]))
+        Sender.status.notin_(["auth_failed", "verifying", "paused", "inactive", "disabled"]))
     senders = q.all()
     want = set(settings.get("sender_emails") or [])
     if want:
