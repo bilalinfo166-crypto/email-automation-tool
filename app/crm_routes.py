@@ -1054,7 +1054,7 @@ def build_campaigns(mode: str = "vendor", db: Session = Depends(get_db)):
     for sender in senders:
         if idx >= len(pending):
             break
-        cap = sender.daily_cap or 150
+        cap = sender.daily_cap or 0  # cap 0 = send nahi
         batch = pending[idx:idx + cap]
         idx += cap
 
@@ -1488,9 +1488,22 @@ def stop_campaign_ep(campaign_id: int, db: Session = Depends(get_db)):
 
 @router.delete("/campaign/{campaign_id}")
 def delete_campaign(campaign_id: int, db: Session = Depends(get_db)):
+    from . import send_engine
+    from .crm_models import OutreachEntry
+    # Pehle running thread roko, phir reserved rows release karo warna
+    # contacts hamesha deleted campaign ke naam par locked reh jate hain.
+    try:
+        send_engine.stop_campaign(campaign_id)
+    except Exception:
+        pass
+    db.query(OutreachEntry).filter(
+        OutreachEntry.campaign_id == campaign_id,
+        OutreachEntry.status.in_(["pending", "queued", "sending"]),
+    ).update({"campaign_id": 0, "status": "pending"}, synchronize_session=False)
     camp = db.get(Campaign, campaign_id)
     if camp:
-        db.delete(camp); db.commit()
+        db.delete(camp)
+    db.commit()
     return {"deleted": campaign_id}
 
 
@@ -2424,15 +2437,12 @@ def start_blog_job(job_id: int, db: Session = Depends(get_db)):
             # the shared pool, the job stops here, keeps everything found so far,
             # and marks itself done instead of appearing frozen forever.
             import time as _t
-            _job_deadline = _t.time() + 20 * 60   # 20 minutes total, max
+            # Koi overall deadline nahi: 1 site ho ya 10, sab sites ka
+            # data proper scrape hoga. Pehle 20-min cap par baaki sites
+            # skip hokar bhi job "done" dikhta tha.
 
             for site in sites:
                 if _blog_stop.get(job_id, {}).get("stop"):
-                    break
-                if _t.time() > _job_deadline:
-                    print(f"[BlogResearch] Overall 20-min budget reached — "
-                          f"stopping with {seen_domains and len(seen_domains) or 0} "
-                          f"domains found. Remaining sites skipped.")
                     break
 
                 # Live callback: article opened
@@ -2477,7 +2487,7 @@ def start_blog_job(job_id: int, db: Session = Depends(get_db)):
                     # whole job at "1/13". Links/emails found before the timeout
                     # are already saved via the live callbacks.
                     import concurrent.futures as _cf
-                    SITE_BUDGET = 240   # 4 min per site, then move on
+                    SITE_BUDGET = 900   # 15 min per site — bara blog bhi complete ho
                     _site_ex = _cf.ThreadPoolExecutor(max_workers=1)
                     _fut = _site_ex.submit(
                         blog_research.research_site,
@@ -2505,7 +2515,8 @@ def start_blog_job(job_id: int, db: Session = Depends(get_db)):
                 bg.commit()
 
             j = bg.get(BlogResearchJob, job_id)
-            j.status = "done"; j.phase = "emails"
+            _stopped = bool(_blog_stop.get(job_id, {}).get("stop"))
+            j.status = "stopped" if _stopped else "done"; j.phase = "emails"
             j.links_found = bg.query(BlogResearchLink).filter(
                 BlogResearchLink.job_id == job_id).count()
             # Explain the outcome in plain words, so "0 links" is never a mystery
@@ -2549,17 +2560,14 @@ def start_blog_job(job_id: int, db: Session = Depends(get_db)):
             # stop waiting past a sane cap; anything unfinished is left pending
             # and mopped up (bounded) below.
             from concurrent.futures import as_completed as _ascomp
-            deadline = time.time() + 120       # at most 2 min for the live batch
-            try:
-                for f in _ascomp(email_futures, timeout=120):
-                    try:
-                        f.result(timeout=1)
-                    except Exception:
-                        pass
-                    if time.time() > deadline:
-                        break
-            except Exception:
-                pass  # as_completed itself timed out — fall through to cleanup
+            # Sab email scrapes complete hon — deadline par aadha data
+            # chhodna Bilal ki requirement ke khilaf hai. Har domain ka
+            # apna budget hai, is liye ye hamesha khatam hota hai.
+            for f in _ascomp(email_futures):
+                try:
+                    f.result()
+                except Exception:
+                    pass
 
             # Safety net: any domain that never got scraped (e.g. fired after a
             # stop check) gets picked up here.
@@ -2575,14 +2583,11 @@ def start_blog_job(job_id: int, db: Session = Depends(get_db)):
                 # parallel and bounded.
                 from concurrent.futures import as_completed as _ascomp2
                 lf = [email_pool.submit(_scrape_one, lid) for lid in leftover_ids]
-                try:
-                    for f in _ascomp2(lf, timeout=180):
-                        try:
-                            f.result(timeout=1)
-                        except Exception:
-                            pass
-                except Exception:
-                    pass
+                for f in _ascomp2(lf):
+                    try:
+                        f.result()
+                    except Exception:
+                        pass
 
             # Final count + mark fully done
             jj = bg.get(BlogResearchJob, job_id)
