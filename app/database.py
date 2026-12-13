@@ -117,16 +117,18 @@ def _migrate():
                 "PRAGMA index_list('outreach_entries')").fetchall()]
         has_uq = "uq_outreach_mode_email" in pragma_idx
 
-        if not has_uq:
+        if True:
             with engine.begin() as conn:
                 removed = conn.exec_driver_sql(
                     "DELETE FROM outreach_entries WHERE id NOT IN ("
                     "  SELECT MIN(id) FROM outreach_entries GROUP BY mode, lower(email))"
                 ).rowcount
+                conn.exec_driver_sql(
+                    "UPDATE outreach_entries SET email = lower(trim(email))")
             with engine.begin() as conn:
                 conn.exec_driver_sql(
-                    "CREATE UNIQUE INDEX IF NOT EXISTS uq_outreach_mode_email "
-                    "ON outreach_entries (mode, email)")
+                    "CREATE UNIQUE INDEX IF NOT EXISTS uq_outreach_mode_email_lower "
+                    "ON outreach_entries (mode, lower(email))")
             print(f"[DB] Removed {removed} duplicate outreach row(s); unique "
                   f"(mode,email) index is now enforced."
                   if removed else
