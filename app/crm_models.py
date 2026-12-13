@@ -8,8 +8,9 @@ from .database import Base
 
 class Domain(Base):
     __tablename__ = "domains"
+    __table_args__ = (UniqueConstraint("mode", "domain", name="uq_domain_mode_domain"),)
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    domain: Mapped[str] = mapped_column(String, unique=True, index=True)
+    domain: Mapped[str] = mapped_column(String, index=True)
     status: Mapped[str] = mapped_column(String, default="pending")  # pending/scraped/failed
     mode: Mapped[str] = mapped_column(String, default="vendor", index=True)  # vendor / client
     contacts_found: Mapped[int] = mapped_column(Integer, default=0)
@@ -18,8 +19,9 @@ class Domain(Base):
 
 class Contact(Base):
     __tablename__ = "contacts"
+    __table_args__ = (UniqueConstraint("mode", "email", name="uq_contact_mode_email"),)
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    email: Mapped[str] = mapped_column(String, unique=True, index=True)
+    email: Mapped[str] = mapped_column(String, index=True)
     domain: Mapped[str] = mapped_column(String, index=True)
     mode: Mapped[str] = mapped_column(String, default="vendor", index=True)  # vendor / client
     source_url: Mapped[str] = mapped_column(String, default="")   # the public page it came from
