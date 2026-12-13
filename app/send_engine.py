@@ -244,7 +244,9 @@ def start_campaign_send(campaign_id: int, mode: str, emails_per_batch: int = 10,
             suppressed = {r[0].strip().lower() for r in
                           db.query(Suppression.email).all() if r[0]}
 
-            sent_count = 0
+            sent_count = db.query(OutreachEntry).filter(
+                OutreachEntry.campaign_id == campaign_id,
+                OutreachEntry.status.in_(["sent", "opened", "replied"])).count()
             template_idx = 0
             stop_flag = {"stop": False}
             _stop_flags[campaign_id] = stop_flag
@@ -367,6 +369,8 @@ def start_campaign_send(campaign_id: int, mode: str, emails_per_batch: int = 10,
                             time.sleep(min(1, remaining - waited))
                             waited += 1
                         if stop_flag["stop"]:
+                            entry.status = "pending"
+                            db.commit()
                             break
 
                 # Generate unique unsubscribe token for this email
@@ -536,6 +540,30 @@ def start_campaign_send(campaign_id: int, mode: str, emails_per_batch: int = 10,
                                   "in the Senders tab.")
                             break
                         continue
+                    # Transient masla (timeout/connection/4xx) par email
+                    # zaya nahi — pending wapas, watchdog dobara try karega
+                    # dusre sender se. 3 retry ke baad hi failed.
+                    transient = any(k in emsg for k in
+                        ["timeout", "timed out", "connection", "temporar",
+                         "try again", "4.2.", "4.4.", "4.5.", "eof", "reset"])
+                    if transient:
+                        tries = db.query(EventLog).filter(
+                            EventLog.campaign_id == campaign_id,
+                            EventLog.type == "send_retry",
+                            EventLog.meta == entry.email).count()
+                        db.add(EventLog(campaign_id=campaign_id,
+                                        sender_id=sender.id, type="send_retry",
+                                        contact_id=0, meta=entry.email))
+                        if tries >= 2:
+                            entry.status = "failed"
+                            print(f"[SendEngine] {entry.email} 3 retry ke baad failed.")
+                        else:
+                            entry.status = "pending"
+                            entry.sender_email = ""
+                            print(f"[SendEngine] {entry.email} transient fail "
+                                  f"({e}) — retry hoga dusre sender se.")
+                        db.commit()
+                        continue
                     entry.status = "bounced"
                     db.add(EventLog(campaign_id=campaign_id, sender_id=sender.id,
                                    type="failed", contact_id=0))
@@ -545,8 +573,22 @@ def start_campaign_send(campaign_id: int, mode: str, emails_per_batch: int = 10,
                 # (Gap is handled per-sender at the top of the loop — no global wait here,
                 # so different senders send back-to-back while each sender paces itself.)
 
-            # Campaign complete
-            if total_target > 0 and sent_count < total_target:
+            # Campaign complete — lekin pending baqi ho (transient retry /
+            # naye entries) to completed NAHI, watchdog khud resume karega.
+            remaining = db.query(OutreachEntry).filter(
+                OutreachEntry.campaign_id == campaign_id,
+                OutreachEntry.status.in_(["pending", "queued"])).count()
+            if stop_flag["stop"]:
+                campaign.status = "stopped"
+                db.commit()
+                print(f"[SendEngine] Campaign #{campaign_id} stopped by user, "
+                      f"{remaining} pending mehfooz hain.")
+            elif remaining > 0 and not (total_target > 0 and sent_count >= total_target):
+                campaign.status = "sending"
+                db.commit()
+                print(f"[SendEngine] Campaign #{campaign_id}: {remaining} pending "
+                      f"baqi — watchdog resume karega, campaign ruki nahi.")
+            elif total_target > 0 and sent_count < total_target:
                 # Ran out of sendable contacts before hitting the target — say so
                 # plainly instead of silently reporting "completed".
                 left = db.query(OutreachEntry).filter(
@@ -609,3 +651,75 @@ def stop_campaign(campaign_id: int):
     finally:
         db.close()
     return {"status": "stopped"}
+
+
+# ---------------- Campaign watchdog — campaign beech mein rukti nahi ----------------
+_watchdog_started = False
+_watchdog_last_try = {}
+
+
+def _watchdog_once():
+    """Ek check: jo campaign sending/paused/error mein atki hai aur uska
+    thread zinda nahi, use khud resume karo. Server crash/restart, sender
+    fail, daily limit — har surat mein campaign wapas chalti hai."""
+    db = SessionLocal()
+    try:
+        camps = db.query(Campaign).filter(
+            Campaign.status.in_(["sending", "paused: daily limit", "error"])
+        ).all()
+        for camp in camps:
+            t = _send_threads.get(camp.id)
+            if t is not None and t.is_alive():
+                continue
+            # error wali ko har 5 minute se zyada tang na karo
+            now = time.time()
+            if camp.status == "error" and now - _watchdog_last_try.get(camp.id, 0) < 300:
+                continue
+            pending = db.query(OutreachEntry).filter(
+                OutreachEntry.mode == camp.mode,
+                OutreachEntry.status.in_(["pending", "queued"])).count()
+            if pending == 0:
+                if camp.status == "sending":
+                    camp.status = "completed"
+                    db.commit()
+                continue
+            senders = _get_senders(db, camp.mode)
+            from datetime import date as _d
+            capacity = 0
+            for s in senders:
+                sent = 0 if getattr(s, "last_send_date", None) != _d.today() else (s.sent_today or 0)
+                capacity += max(0, (s.daily_cap or 0) - sent)
+            if capacity <= 0:
+                continue  # aaj ki limit full, kal khud resume hogi
+            _watchdog_last_try[camp.id] = now
+            print(f"[Watchdog] Campaign #{camp.id} ({camp.status}) resume ho rahi hai, "
+                  f"{pending} pending, capacity {capacity}.")
+            start_campaign_send(
+                campaign_id=camp.id, mode=camp.mode,
+                emails_per_batch=camp.emails_per_batch or 10,
+                delay_seconds=camp.delay_seconds or 30,
+                min_delay=camp.min_delay_sec or 0,
+                max_delay=camp.max_delay_sec or 0,
+                sender_filter=camp.sender_emails or "",
+                total_target=camp.total_target or 0,
+                autopilot=bool(camp.autopilot))
+    except Exception as e:
+        print(f"[Watchdog] check warning: {e}")
+    finally:
+        db.close()
+
+
+def start_watchdog(interval_seconds=60):
+    global _watchdog_started
+    if _watchdog_started:
+        return
+    _watchdog_started = True
+
+    def _loop():
+        time.sleep(20)
+        while True:
+            _watchdog_once()
+            time.sleep(interval_seconds)
+
+    threading.Thread(target=_loop, daemon=True).start()
+    print("[Watchdog] Campaign watchdog on hai — atki campaign khud resume hogi.")
