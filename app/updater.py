@@ -45,7 +45,7 @@ BACKUP_DIR = ROOT / "backups"
 # Ye cheezein update mein kabhi touch nahi hoti (Bilal ka asal data)
 PROTECTED_NAMES = {".env", "credentials.json", ".warmwire_version.json",
                    ".warmwire_update.json"}
-PROTECTED_SUFFIXES = (".db", ".db-wal", ".db-shm", ".sqlite", ".sqlite3")
+PROTECTED_SUFFIXES = (".db", ".db-wal", ".db-shm", ".db-journal", ".sqlite", ".sqlite3", ".sqlite-journal")
 SKIP_DIRS = {".git", "__pycache__", "venv", ".venv", "backups", "screenshots",
              "node_modules", ".idea", ".vscode"}
 
@@ -157,13 +157,27 @@ def status() -> dict:
 # ---------------- download + apply ----------------
 
 def _is_protected(rel: Path) -> bool:
+    if rel.is_absolute() or ".." in rel.parts:
+        return True
     if any(part in SKIP_DIRS for part in rel.parts):
         return True
-    if rel.name in PROTECTED_NAMES:
+    low = rel.name.lower()
+    if rel.name in PROTECTED_NAMES or low.startswith(".env"):
         return True
-    if rel.name.lower().endswith(PROTECTED_SUFFIXES):
+    if low.endswith(PROTECTED_SUFFIXES):
         return True
     return False
+
+
+def _safe_rel(name: str, prefix: str) -> Path | None:
+    raw = name[len(prefix):] if name.startswith(prefix) else name
+    raw = raw.replace("\\", "/").strip("/")
+    if not raw:
+        return None
+    rel = Path(raw)
+    if rel.is_absolute() or ".." in rel.parts or ":" in rel.parts[0]:
+        return None
+    return rel
 
 
 def _download_zip() -> zipfile.ZipFile:
@@ -206,8 +220,10 @@ def apply_update(root: Path = ROOT, zip_bytes: bytes | None = None,
         prefix = names[0].split("/")[0] + "/"
         entries = []
         for n in names:
-            rel = Path(n[len(prefix):]) if n.startswith(prefix) else Path(n)
-            if not str(rel) or _is_protected(rel):
+            rel = _safe_rel(n, prefix)
+            if rel is None:
+                raise RuntimeError("Download mein unsafe path mila, update rok diya.")
+            if _is_protected(rel):
                 continue
             entries.append((n, rel))
 
@@ -217,7 +233,7 @@ def apply_update(root: Path = ROOT, zip_bytes: bytes | None = None,
             raise RuntimeError("Download mein WarmWire ki files nahi mili, update rok diya.")
 
         # 1) Backup — jo files badlengi unki purani copy
-        stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+        stamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
         backup_path = root / "backups" / f"backup-{stamp}"
         backup_path.mkdir(parents=True, exist_ok=True)
         for _, rel in entries:
@@ -226,6 +242,35 @@ def apply_update(root: Path = ROOT, zip_bytes: bytes | None = None,
                 dst = backup_path / rel
                 dst.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(src, dst)
+
+        # Manifest: rollback par nayi files delete aur stale files restore ho sakain
+        existing = {rel for _, rel in entries if (root / rel).exists()}
+        new_files = [rel for _, rel in entries if rel not in existing]
+        # Repo se delete hui purani code files stale na rahen. Sirf managed
+        # areas (app/, tests/, root code files) check hote hain, user data nahi.
+        incoming = {str(rel).replace("\\", "/") for _, rel in entries}
+        stale = []
+        for base in (root / "app", root / "tests"):
+            if base.exists():
+                for f in base.rglob("*"):
+                    if f.is_file():
+                        rel = f.relative_to(root)
+                        if not _is_protected(rel) and str(rel).replace("\\", "/") not in incoming:
+                            stale.append(rel)
+        for f in root.glob("*"):
+            if f.is_file() and f.suffix.lower() in (".py", ".html", ".md", ".txt", ".bat"):
+                rel = f.relative_to(root)
+                if not _is_protected(rel) and str(rel) not in incoming:
+                    stale.append(rel)
+        for rel in stale:
+            src = root / rel
+            dst = backup_path / rel
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src, dst)
+        (backup_path / "_warmwire_manifest.json").write_text(json.dumps({
+            "new_files": [str(x) for x in new_files],
+            "stale_files": [str(x) for x in stale],
+        }, indent=2), encoding="utf-8")
 
         # 2) Nayi files likho (protected cheezein upar hi skip ho gayi)
         for name, rel in entries:
@@ -236,6 +281,13 @@ def apply_update(root: Path = ROOT, zip_bytes: bytes | None = None,
             tmp.write_bytes(data)
             os.replace(tmp, dst)
             changed.append(rel)
+
+        for rel in stale:
+            try:
+                (root / rel).unlink()
+                changed.append(rel)
+            except FileNotFoundError:
+                pass
 
         # 3) Version record (root asal tool ho tabhi)
         if root == ROOT:
@@ -257,10 +309,20 @@ def apply_update(root: Path = ROOT, zip_bytes: bytes | None = None,
         # Rollback — backup se purani files wapas
         rolled = 0
         if backup_path and backup_path.exists():
+            manifest = {}
+            try:
+                manifest = json.loads((backup_path / "_warmwire_manifest.json").read_text(encoding="utf-8"))
+            except Exception:
+                pass
+            new_set = {Path(x) for x in manifest.get("new_files", [])}
             for rel in changed:
                 old = backup_path / rel
                 try:
-                    if old.exists():
+                    if rel in new_set:
+                        (root / rel).unlink(missing_ok=True)
+                        rolled += 1
+                    elif old.exists():
+                        (root / rel).parent.mkdir(parents=True, exist_ok=True)
                         shutil.copy2(old, root / rel)
                         rolled += 1
                 except Exception:
