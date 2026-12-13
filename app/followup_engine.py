@@ -177,7 +177,7 @@ def find_due(db, mode: str = "", delay_hours: int = DEFAULT_DELAY_HOURS,
 def _send_one(db, entry, sender, senders_sent_today):
     """Send a single reminder. Returns True if it went out."""
     # Respect the sender's daily cap
-    cap = sender.daily_cap or 150
+    cap = sender.daily_cap or 0  # cap 0 = send nahi
     if senders_sent_today.get(sender.email, 0) >= cap:
         return False
 
@@ -324,14 +324,24 @@ def run_followups(db, mode: str = "", delay_hours: int = DEFAULT_DELAY_HOURS,
     # Round-robin: one from each sender in turn, so no single mailbox bursts
     queues = {k: list(v) for k, v in by_sender.items()}
     order = list(queues.keys())
-    while order:
+    while order and sent < limit:
         for sender_email in list(order):
+            if sent >= limit:
+                break
             q = queues.get(sender_email) or []
             if not q or per_sender_sent.get(sender_email, 0) >= cap:
                 order.remove(sender_email)
                 continue
             entry = q.pop(0)
             sender = sender_map[sender_email]
+            # Send se bilkul pehle fresh check: reply/unsubscribe/pause miss na ho
+            db.refresh(entry); db.refresh(sender)
+            if entry.status not in ("sent", "opened") or compliance.is_suppressed(db, entry.email):
+                skipped += 1
+                continue
+            if sender.status in ("paused", "auth_failed", "verifying", "inactive", "disabled"):
+                skipped += 1
+                continue
 
             # Pace per sender, same idea as the main send engine
             prev = last_by_sender.get(sender_email)
