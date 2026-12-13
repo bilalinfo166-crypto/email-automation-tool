@@ -13,7 +13,8 @@ import time
 import uuid
 from datetime import datetime, timedelta
 from .database import SessionLocal, Sender
-from .crm_models import OutreachEntry, EventLog, Campaign
+from .crm_models import OutreachEntry, EventLog, Campaign, Suppression
+from sqlalchemy import func
 from .gmail_send import send_via_smtp, send_via_oauth
 from .email_templates import get_template, render_template
 from .blog_templates import get_blog_template, render_blog_template
@@ -34,12 +35,12 @@ def _get_senders(db, mode):
     sender_mode = "client" if mode == "blog" else mode
     rows = db.query(Sender).filter(
         Sender.mode == sender_mode,
-        Sender.status.notin_(["auth_failed", "verifying"])
+        Sender.status.notin_(["auth_failed", "verifying", "paused", "inactive", "disabled"])
     ).order_by(Sender.id).all()
     # Fallback: if blog/client has no senders, use any active sender
     if not rows and mode == "blog":
         rows = db.query(Sender).filter(
-            Sender.status.notin_(["auth_failed", "verifying"])
+            Sender.status.notin_(["auth_failed", "verifying", "paused", "inactive", "disabled"])
         ).order_by(Sender.id).all()
     return rows
 
@@ -202,25 +203,46 @@ def start_campaign_send(campaign_id: int, mode: str, emails_per_batch: int = 10,
             # already claimed) and must be replaced, otherwise asking for 100
             # would deliver fewer than 100. The loop stops the moment exactly
             # `total_target` emails have actually gone out.
+            # RECOVERY: rows stuck in "sending" from a stopped/crashed run of
+            # THIS campaign go back to pending (no live thread exists for it).
+            db.query(OutreachEntry).filter(
+                OutreachEntry.campaign_id == campaign_id,
+                OutreachEntry.status == "sending",
+            ).update({"status": "pending"}, synchronize_session=False)
+            db.commit()
+
+            # OWN LIST ONLY: atomically reserve unassigned entries for this
+            # campaign, up to today's real sender capacity (caps are NEVER
+            # raised). Other campaigns can never take reserved rows.
+            capacity = sum(max(0, (s.daily_cap or 0) - (s.sent_today or 0))
+                           for s in senders)
+            reserve_n = min(total_target, capacity) if total_target > 0 else capacity
+            if reserve_n > 0:
+                unassigned = [r[0] for r in db.query(OutreachEntry.id).filter(
+                    OutreachEntry.mode == mode,
+                    OutreachEntry.campaign_id == 0,
+                    OutreachEntry.status.in_(["pending", "queued"]),
+                ).order_by(OutreachEntry.id).limit(reserve_n).all()]
+                # reserve exactly today's capacity — never lock other
+                # campaigns' future contacts
+                for eid in unassigned:
+                    db.query(OutreachEntry).filter(
+                        OutreachEntry.id == eid,
+                        OutreachEntry.campaign_id == 0,
+                    ).update({"campaign_id": campaign_id},
+                             synchronize_session=False)
+                db.commit()
+
             q = db.query(OutreachEntry).filter(
                 OutreachEntry.mode == mode,
+                OutreachEntry.campaign_id == campaign_id,
                 OutreachEntry.status.in_(["pending", "queued"])
             ).order_by(OutreachEntry.id)
-            if total_target > 0:
-                pending = q.limit(total_target * 4 + 200).all()
-            else:
-                pending = q.all()
+            pending = q.all()
 
-            # Ensure senders have enough daily capacity to complete this campaign.
-            # If caps are too low (e.g. warmup default of 20) the campaign would stop
-            # after just a couple of emails. Raise caps to cover the run so the
-            # campaign completes as the user intends.
-            need_per_sender = (len(pending) // max(1, len(senders))) + 1
-            for s in senders:
-                required = (s.sent_today or 0) + need_per_sender
-                if (s.daily_cap or 0) < required:
-                    s.daily_cap = required
-            db.commit()
+            # Suppression list loaded once; checked before every send.
+            suppressed = {r[0].strip().lower() for r in
+                          db.query(Suppression.email).all() if r[0]}
 
             sent_count = 0
             template_idx = 0
@@ -274,8 +296,13 @@ def start_campaign_send(campaign_id: int, mode: str, emails_per_batch: int = 10,
                 # contacted anywhere. If so, don't send again — mark this row so
                 # it leaves the queue and move on.
                 addr = (entry.email or "").strip().lower()
+                if addr in suppressed:
+                    entry.status = "unsubscribed"
+                    db.commit()
+                    print(f"[SendEngine] Skipped {entry.email} — on suppression list.")
+                    continue
                 already_contacted = db.query(OutreachEntry.id).filter(
-                    OutreachEntry.email == entry.email,
+                    func.lower(OutreachEntry.email) == addr,
                     OutreachEntry.id != entry.id,
                     OutreachEntry.status.in_(["sent", "opened", "replied",
                                               "bounced", "unsubscribed"]),
@@ -308,14 +335,15 @@ def start_campaign_send(campaign_id: int, mode: str, emails_per_batch: int = 10,
                     pool = ready_now if ready_now else avail
                     pool.sort(key=lambda s: camp_sent.get(s.email, 0))
                     sender = pool[0]
-                # All senders hit their daily cap — raise caps and continue instead of stopping
+                # All senders hit their daily cap — caps are NEVER raised.
+                # Requeue this entry and pause until tomorrow.
                 if sender is None:
-                    print(f"[SendEngine] Senders hit cap — raising caps to finish campaign.")
-                    for s in senders:
-                        s.daily_cap = (s.sent_today or 0) + len(pending) + 10
+                    entry.status = "pending"
+                    campaign.status = "paused: daily limit"
                     db.commit()
-                    avail = sorted(senders, key=lambda s: camp_sent.get(s.email, 0))
-                    sender = avail[0]
+                    print("[SendEngine] All senders at daily cap — campaign "
+                          "paused, caps unchanged. Resume tomorrow.")
+                    break
 
                 # PER-SENDER gap: if THIS sender sent recently, wait out the remainder
                 # of its personal gap. Gap is RANDOM in [min_delay, max_delay] each time
@@ -572,6 +600,12 @@ def stop_campaign(campaign_id: int):
         if campaign:
             campaign.status = "stopped"
             db.commit()
+        # rows claimed by the stopping run go back to pending
+        db.query(OutreachEntry).filter(
+            OutreachEntry.campaign_id == campaign_id,
+            OutreachEntry.status == "sending",
+        ).update({"status": "pending"}, synchronize_session=False)
+        db.commit()
     finally:
         db.close()
     return {"status": "stopped"}
