@@ -162,6 +162,32 @@ def _migrate():
             print("[DB] Senders: email is now unique per-mode "
                   "(same address can be used in more than one dashboard).")
 
+    # Domains/contacts: unique PER MODE (each service keeps its own data;
+    # the same domain/email may exist in two services without mixing).
+    for _tbl, _col, _idx in (("domains", "domain", "uq_domain_mode_domain"),
+                             ("contacts", "email", "uq_contact_mode_email")):
+        if _tbl not in tables:
+            continue
+        with engine.connect() as conn:
+            _idxs = [(r[1], bool(r[2])) for r in conn.exec_driver_sql(
+                f"PRAGMA index_list('{_tbl}')").fetchall()]
+        if any(n == _idx for n, _ in _idxs):
+            continue
+        with engine.begin() as conn:
+            for name, uniq in _idxs:
+                if not uniq:
+                    continue
+                cols = [r[2] for r in conn.exec_driver_sql(
+                    f"PRAGMA index_info('{name}')").fetchall()]
+                if cols == [_col]:
+                    try:
+                        conn.exec_driver_sql(f'DROP INDEX IF EXISTS "{name}"')
+                    except Exception:
+                        pass
+            conn.exec_driver_sql(
+                f"CREATE UNIQUE INDEX IF NOT EXISTS {_idx} ON {_tbl} (mode, {_col})")
+        print(f"[DB] {_tbl}: {_col} is now unique per-mode.")
+
 
 def checkpoint_wal(mode: str = "TRUNCATE"):
     """Fold the -wal file back into the database.
