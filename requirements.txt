@@ -7,3 +7,7 @@ cryptography>=44
 google-auth>=2.38
 google-auth-oauthlib>=1.2.1
 google-api-python-client>=2.160
+requests>=2.32
+beautifulsoup4>=4.12
+dnspython>=2.7
+urllib3>=2.2
