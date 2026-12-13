@@ -951,15 +951,34 @@ def outreach_stats(mode: str = "vendor", db: Session = Depends(get_db)):
     try:
         q = db.query(OutreachEntry).filter(OutreachEntry.mode == mode)
         total = q.count()
-        sent = q.filter(OutreachEntry.status.in_(["sent","opened","replied"])).count()
-        opened = q.filter(OutreachEntry.status.in_(["opened","replied"])).count()
-        replied = q.filter(OutreachEntry.status == "replied").count()
-        bounced = q.filter(OutreachEntry.status == "bounced").count()
-        pending = q.filter(OutreachEntry.status == "pending").count()
-        return {"total":total,"pending":pending,"sent":sent,"opened":opened,
-                "replied":replied,"bounced":bounced,
-                "open_rate":round(opened/max(1,sent)*100,1),
-                "reply_rate":round(replied/max(1,sent)*100,1)}
+        def n(*statuses):
+            return q.filter(OutreachEntry.status.in_(list(statuses))).count()
+        pending = n("pending", "queued")
+        delivered = n("sent", "opened", "replied")   # reached the inbox
+        # REAL opens only: the tracking pixel actually fired (opened_at set).
+        # The old formula counted every "replied" row as opened too, so when
+        # open tracking was unreachable (PUBLIC_URL=localhost) Opened always
+        # equalled Replied exactly -- a fake-looking number.
+        opened = q.filter(OutreachEntry.opened_at.isnot(None)).count()
+        replied = n("replied")
+        bounced = n("bounced")
+        invalid = n("invalid")
+        unsubscribed = n("unsubscribed")
+        attempted = delivered + bounced
+        accounted = pending + delivered + bounced + invalid + unsubscribed
+        other = max(0, total - accounted)
+        from .config import settings as _cfg
+        pub = (_cfg.PUBLIC_URL or "").lower()
+        tracking_on = bool(pub) and "127.0.0.1" not in pub and "localhost" not in pub
+        return {"total":total,"pending":pending,"sent":delivered,
+                "delivered":delivered,"attempted":attempted,
+                "opened":opened,"replied":replied,"bounced":bounced,
+                "invalid":invalid,"unsubscribed":unsubscribed,"other":other,
+                "open_tracking_on":tracking_on,
+                "open_rate":round(opened/max(1,delivered)*100,1),
+                "reply_rate":round(replied/max(1,delivered)*100,1),
+                "bounce_rate":round(bounced/max(1,attempted)*100,1),
+                "delivery_rate":round(delivered/max(1,attempted)*100,1)}
     except Exception as e:
         import traceback
         print(f"[outreach_stats] ERROR for mode={mode}: {e}")
