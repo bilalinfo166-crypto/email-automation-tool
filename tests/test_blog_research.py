@@ -70,3 +70,24 @@ def test_extract_obfuscated_emails():
     assert "sales@beta.io" in got
     assert "hello@gamma.org" in got
     assert "contact@delta.com" in got
+
+
+def test_email_extract_new_methods():
+    from app import scraper
+    html = """
+    <script>var e='info'+'@'+'acme-widgets.com';</script>
+    <span data-user="sales" data-domain="beta-tools.io"></span>
+    <p>moc.elpmaxe-ton@olleh</p>
+    <p>hello@newbrand.agency and team@shop.example-store</p>
+    """
+    found = scraper._extract(html)
+    assert "info@acme-widgets.com" in found
+    assert "sales@beta-tools.io" in found
+    assert "hello@newbrand.agency" in found
+
+
+def test_valid_tld_new_gtld():
+    from app import scraper
+    assert scraper._valid_tld("brand.photography")
+    assert scraper._valid_tld("brand.solutions")
+    assert not scraper._valid_tld("brand.can")
