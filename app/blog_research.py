@@ -1294,6 +1294,14 @@ def research_site(site, time_range="1m", max_articles=30, workers=10,
     pool = min(max_articles * 4, 600)
     article_pairs = _find_articles(site, pool, time_range, workers=workers,
                                    wp_limit=max_articles)
+    if not article_pairs and not (should_stop and should_stop()):
+        # Ek dafa aur try: pehli dafa site slow/block/network ki wajah se
+        # 0 candidates de sakti hai. Bina retry job foran "done, links 0"
+        # ho jata tha aur Bilal ko lagta tha campaign chali hi nahi.
+        print(f"[BlogResearch] {_root(site)}: 0 candidate mila, dobara try karta hoon...")
+        time.sleep(3)
+        article_pairs = _find_articles(site, pool, time_range, workers=workers,
+                                       wp_limit=max_articles)
     categories = dict(_last_categories)
     global_seen_domains = set()
     counter = [0]
@@ -1429,6 +1437,9 @@ def research_site(site, time_range="1m", max_articles=30, workers=10,
     if isinstance(on_stats, dict):
         for k, v in stats.items():
             on_stats[k] = on_stats.get(k, 0) + v
+        on_stats["candidates"] = on_stats.get("candidates", 0) + len(article_pairs)
+        if not article_pairs:
+            on_stats.setdefault("no_candidate_sites", []).append(_root(site))
     _emit_progress()
     return results
 
