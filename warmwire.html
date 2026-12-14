@@ -4219,17 +4219,22 @@ function reloadForMode(){
 const API_BASE = (location.protocol === 'http:' || location.protocol === 'https:')
   ? location.origin
   : 'http://127.0.0.1:8000';
-async function apiCall(path,method,body){
+async function apiCall(path,method,body,opts){
   // Which dashboard did this request belong to?
   const reqMode=(/[?&]mode=([a-z]+)/.exec(path)||[])[1];
   const opt={method:method||'GET',headers:{'Content-Type':'application/json'}};
   if(body)opt.body=JSON.stringify(body);
-  // Never let a button hang on loading forever: 20s ceiling, then a clear error.
+  // Never let a button hang forever. Polls use a short ceiling so a slow
+  // response cannot pile up behind the next poll and block user actions;
+  // known-slow actions can pass their own bounded timeout.
+  const timeoutMs=Math.max(1000,Math.min(60000,(opts&&opts.timeoutMs)||20000));
   const _ctl=(typeof AbortController!=='undefined')?new AbortController():null;
-  if(_ctl){opt.signal=_ctl.signal; setTimeout(function(){try{_ctl.abort();}catch(e){}},20000);}
+  let _timer=null;
+  if(_ctl){opt.signal=_ctl.signal; _timer=setTimeout(function(){try{_ctl.abort();}catch(e){}},timeoutMs);}
   let res;
   try{ res=await fetch(API_BASE+path,opt); }
   catch(e){ throw new Error(e&&e.name==='AbortError'?'Server slow hai — dobara try karo':(e.message||'Network error')); }
+  finally{ if(_timer)clearTimeout(_timer); }
   const data=await res.json().catch(()=>({}));
   if(!res.ok)throw new Error(data.detail||'Error '+res.status);
   // STALE GUARD: if the user switched dashboards while this was in flight,
@@ -4244,7 +4249,7 @@ async function apiCall(path,method,body){
 let scrContacts=[], scrJobId=null, scrTimer=null;
 // How much of a running job to pull on each poll. The job itself can be any
 // size; this is only what the panel shows live.
-const SCR_DOM_LIMIT=300, SCR_EMAIL_LIMIT=300;
+const SCR_DOM_LIMIT=120, SCR_EMAIL_LIMIT=120;
 function resetScraperPanel(){
   window._scrDomSig=null;
   // Wipe whatever the last run left behind, so a new campaign doesn't show
@@ -4311,19 +4316,23 @@ function setScrButtons(status){
   rst.style.display  = '';           // restart is always available
 }
 
+let _scrPollBusy=false, _scrPollFails=0;
 function pollScraper(){
-  if(!scrJobId)return;
+  if(!scrJobId||_scrPollBusy)return;
+  _scrPollBusy=true;
+  let _pending=2;
+  const _pollDone=function(){ if(--_pending<=0)_scrPollBusy=false; };
   // Fast heartbeat: this tiny async endpoint answers instantly even while a big
   // scrape is writing to the DB, so the header counters never freeze. The
   // heavier detail fetch below fills in the domain/email lists when it can.
-  apiCall('/crm/scraper/jobs/'+scrJobId+'/progress').then(p=>{
+  apiCall('/crm/scraper/jobs/'+scrJobId+'/progress','GET',null,{timeoutMs:6000}).then(p=>{
     if(!p||p.id==null)return;
     var f=document.getElementById('scrFound'); if(f)f.textContent=fmtN(p.emails_found);
     var pr=document.getElementById('scrProgress'); if(pr)pr.style.width=(p.progress||0)+'%';
     var st=document.getElementById('scrStatus');
     if(st&&p.status==='running')st.innerHTML='<span class="spin"></span> '+p.done+' / '+p.total+' domains \u00b7 '+p.emails_found+' emails';
     var dd=document.getElementById('scrDomains'); if(dd&&p.total)dd.textContent=p.total;
-  }).catch(_=>{});
+  }).catch(_=>{}).finally(_pollDone);
   // Only ask for what we can actually show. Pulling every domain and every
   // email on a 4,000-site job meant a ~2 MB response every 1.5s, and the tab
   // spent longer redrawing it than the gap between polls — so the dashboard
@@ -4332,7 +4341,7 @@ function pollScraper(){
   // lists keep filling even while a big scrape is writing. The heavy /jobs/{id}
   // could time out behind the scrape's writes and return empty, which showed
   // "Showing 0 of 5000" even though emails were being found.
-  apiCall('/crm/scraper/jobs/'+scrJobId+'/live?dom_limit='+SCR_DOM_LIMIT+'&email_limit='+SCR_EMAIL_LIMIT).then(d=>{
+  apiCall('/crm/scraper/jobs/'+scrJobId+'/live?dom_limit='+SCR_DOM_LIMIT+'&email_limit='+SCR_EMAIL_LIMIT,'GET',null,{timeoutMs:8000}).then(d=>{
     scrContacts=d.emails||[];
     document.getElementById('scrFound').textContent=fmtN(d.emails_found);
     document.getElementById('scrVerified').textContent=fmtN(d.emails_found);
@@ -4435,7 +4444,15 @@ function pollScraper(){
     }
     else if(d.status==='stopped'){clearInterval(scrTimer);status.textContent='Stopped at '+d.done+'/'+d.total+'.';}
     else{status.innerHTML='<span class="spin"></span> '+d.done+'/'+d.total+' domains processed…';}
-  }).catch(e=>{clearInterval(scrTimer);document.getElementById('scrStatus').textContent='Error: '+e.message;});
+    _scrPollFails=0;
+  }).catch(e=>{
+    // Ek slow poll par poori live tracking band karna ghalat tha — job server
+    // par chal raha hota tha lekin UI 'Server slow' dikha kar ruk jati thi.
+    // Polling jari rakho; sirf lagataar failures par saaf warning do.
+    _scrPollFails++;
+    var st=document.getElementById('scrStatus');
+    if(st)st.innerHTML='<span class="spin"></span> Server busy hai — live update dobara try kar raha hoon ('+_scrPollFails+')…';
+  }).finally(_pollDone);
 }
 function renderScrRows(total){
   // scrContacts is now the newest slice, not the whole job. Say so, so nobody
@@ -4675,7 +4692,7 @@ function createBlogJob(startNow){
   st.innerHTML='<span class="spin"></span> Checking sites...';
 
   // The pre-check is a convenience, never a gate. If it hasn't answered in
-  // 25 seconds we just get on with the research.
+  // 13 seconds we just get on with the research.
   var checkDone=false;
   setTimeout(function(){
     if(!checkDone && _pendingBlog){
@@ -4683,10 +4700,10 @@ function createBlogJob(startNow){
       st.innerHTML='<span class="spin"></span> Starting research...';
       _doCreateBlog();
     }
-  }, 25000);
+  }, 13000);
 
   // PRE-CHECK: warn about giant portals / unreachable sites before researching
-  apiCall('/crm/blog/check-sites?sites='+encodeURIComponent(sites),'POST').then(function(chk){
+  apiCall('/crm/blog/check-sites?sites='+encodeURIComponent(sites),'POST',null,{timeoutMs:15000}).then(function(chk){
     if(checkDone) return;            // the timeout already moved us on
     checkDone=true;
     var bad=(chk.results||[]).filter(function(r){return !r.ok;});
@@ -4737,8 +4754,10 @@ function _doCreateBlog(){
     } else { loadBlogJobs(); }
   }).catch(e=>{st.innerHTML='<span style="color:var(--red)">✕</span> '+e.message;showToast(e.message,'error');});
 }
+let _blogJobsBusy=false,_blogLinksBusy=false,_blogStatsBusy=false;
 function loadBlogJobs(){
-  apiCall('/crm/blog/jobs').then(jobs=>{
+  if(_blogJobsBusy)return; _blogJobsBusy=true;
+  apiCall('/crm/blog/jobs','GET',null,{timeoutMs:8000}).then(jobs=>{
     var el=document.getElementById('blogJobRows');
     if(!el) return;
     el.innerHTML=jobs.map(j=>{
@@ -4785,7 +4804,7 @@ function loadBlogJobs(){
       // One final refresh so the selected job's numbers settle on final values
       if(blogActiveJob){loadBlogLinks(blogActiveJob);loadBlogJobStats(blogActiveJob);}
     }
-  }).catch(()=>{});
+  }).catch(()=>{}).finally(()=>{_blogJobsBusy=false;});
 }
 function exportBlog(fmt){
   if(!blogActiveJob){ showToast('Select a job first','error'); return; }
@@ -4823,7 +4842,8 @@ function animateCount(elId, target){
 
 // Fill the live stat counters + phase bar for the selected job
 function loadBlogJobStats(id){
-  apiCall('/crm/blog/jobs').then(function(jobs){
+  if(_blogStatsBusy)return; _blogStatsBusy=true;
+  apiCall('/crm/blog/jobs','GET',null,{timeoutMs:8000}).then(function(jobs){
     var j=jobs.find(function(x){return x.id===id;});
     if(!j) return;
     var t=document.getElementById('blogResultsTitle');
@@ -4875,11 +4895,12 @@ function loadBlogJobStats(id){
         bar.style.display='none';
       }
     }
-  }).catch(function(){});
+  }).catch(function(){}).finally(function(){_blogStatsBusy=false;});
 }
 
 function loadBlogLinks(jobId){
-  apiCall('/crm/blog/'+jobId+'/links?page=1&limit=200').then(d=>{
+  if(_blogLinksBusy)return; _blogLinksBusy=true;
+  apiCall('/crm/blog/'+jobId+'/links?page=1&limit=200','GET',null,{timeoutMs:8000}).then(d=>{
     var el=document.getElementById('blogLinkRows');
     var hint=document.getElementById('blogLinksHint');
     if(hint) hint.textContent=d.total+' prospects';
@@ -4920,7 +4941,7 @@ function loadBlogLinks(jobId){
         '<div style="'+clip+'">'+tgtCell+'</div>'+
         '<div style="font-size:11px;'+clip+'">'+emailCell+'</div></div>';
     }).join('')||'<div style="padding:14px;color:var(--faint)">No links yet. Run the research.</div>';
-  }).catch(()=>{});
+  }).catch(()=>{}).finally(()=>{_blogLinksBusy=false;});
 }
 function startBlogJob(id){
   // Instant UI feedback — don't wait for the server round-trip
@@ -5759,25 +5780,30 @@ function loadSeoFinder(){
   renderSeoChips();
   loadSeoResults();
 }
-function startSeoSearch(){
+async function startSeoSearch(){
   var typed=document.getElementById('seoKeywords').value.trim();
   if(typed){ typed.split(',').forEach(function(k){ if(k.trim())seoAddKw(k.trim()); }); document.getElementById('seoKeywords').value=''; }
   if(!_seoKeywords.length){ document.getElementById('seoSearchMsg').textContent='Kam se kam ek keyword daalo.'; return; }
   var loc=document.getElementById('seoLocation').value.trim();
   var smode=document.getElementById('seoSearchMode').value;
   var msg=document.getElementById('seoSearchMsg');
-  msg.textContent='Searching…'; msg.style.color='var(--muted)';
-  // run each keyword as its own search
-  var done=0, totalFound=0;
-  _seoKeywords.forEach(function(kw){
-    apiCall('/crm/seo/search?keyword='+encodeURIComponent(kw)+'&location='+encodeURIComponent(loc)+'&search_mode='+smode,'POST').then(function(r){
-      done++; totalFound+=(r.found||0);
+  msg.style.color='var(--muted)';
+  // Keywords ek ek karke chalao. Sab parallel chalane se server/network
+  // saturate hokar 'Server slow' aata tha, khaas kar jab scraper bhi chal raha ho.
+  var keywords=_seoKeywords.slice(), totalFound=0, failures=0;
+  for(var i=0;i<keywords.length;i++){
+    msg.textContent='Searching '+(i+1)+'/'+keywords.length+': '+keywords[i]+'…';
+    try{
+      var r=await apiCall('/crm/seo/search?keyword='+encodeURIComponent(keywords[i])+'&location='+encodeURIComponent(loc)+'&search_mode='+smode,'POST',null,{timeoutMs:18000});
+      totalFound+=(r.found||0);
       msg.textContent=r.note||('Found '+r.found+' sites');
       if(r.found>0)msg.style.color='var(--green)';
-      if(done===_seoKeywords.length){ setTimeout(loadSeoResults,2000); }
-    }).catch(function(e){ done++; msg.textContent='Error: '+e.message; msg.style.color='var(--red)'; });
-  });
+    }catch(e){ failures++; msg.textContent='Error: '+e.message; msg.style.color='var(--red)'; }
+  }
+  if(!failures)msg.textContent='Done — '+totalFound+' site(s) mili, scraping background mein chal rahi hai.';
+  setTimeout(loadSeoResults,2000);
 }
+
 function loadSeoResults(){
   var el=document.getElementById('seoResults'), sm=document.getElementById('seoStats');
   if(!el)return;
