@@ -212,6 +212,12 @@ class BlogResearchJob(Base):
     total_sites: Mapped[int] = mapped_column(Integer, default=0)
     done_sites: Mapped[int] = mapped_column(Integer, default=0)
     articles_found: Mapped[int] = mapped_column(Integer, default=0)
+    # Live progress: har candidate article jo check ho gaya (valid + purana +
+    # fail sab), aur total candidates jo ab tak mile. UI bina refresh
+    # "articles checked X / Y (Z%)" dikhata hai.
+    articles_checked: Mapped[int] = mapped_column(Integer, default=0)
+    articles_total: Mapped[int] = mapped_column(Integer, default=0)
+    current_site: Mapped[str] = mapped_column(String, default="")
     links_found: Mapped[int] = mapped_column(Integer, default=0)
     emails_found: Mapped[int] = mapped_column(Integer, default=0)
     phase: Mapped[str] = mapped_column(String, default="")
