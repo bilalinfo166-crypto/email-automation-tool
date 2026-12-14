@@ -111,7 +111,7 @@ def start_watchdog(interval_seconds: int = 30, stall_seconds: int = 90):
 # Total worker budget shared across ALL running jobs. Kept modest on purpose:
 # the same machine also serves the web UI, and saturating the CPU/network makes
 # the dashboard unresponsive.
-TOTAL_WORKER_BUDGET = 60
+TOTAL_WORKER_BUDGET = 24  # 50+ parallel par network saturate, homepage timeout, coverage girti thi
 
 
 def _calc_workers(total_domains: int) -> int:
@@ -122,7 +122,7 @@ def _calc_workers(total_domains: int) -> int:
       3 jobs -> ~20 each
     Never fewer than 10 so each job still makes steady progress."""
     running = max(1, len([t for t in _threads.values() if t.is_alive()]))
-    per_job = max(10, min(50, TOTAL_WORKER_BUDGET // running))
+    per_job = max(4, min(8, TOTAL_WORKER_BUDGET // running))
     # Don't spin up more workers than there are domains to process
     return min(per_job, max(1, total_domains))
 
