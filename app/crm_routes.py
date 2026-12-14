@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 from .database import get_db, SessionLocal
 from .crm_models import Domain, Contact, Suppression, Campaign, QueueItem, CompanyProfile
 from . import compliance, scraper, campaign_engine, replies, warmup
+from .domain_filters import domain_host, filter_free_blog_domains, is_free_blog_domain
 
 router = APIRouter(prefix="/crm", tags=["crm"])
 
@@ -59,16 +60,19 @@ class DomainsIn(BaseModel):
 
 @router.post("/domains")
 def upload_domains(data: DomainsIn, db: Session = Depends(get_db)):
-    added = 0
+    added = skipped_free_blog = 0
     for raw in data.domains:
-        d = raw.strip().lower().replace("www.", "")
+        d = domain_host(raw)
         if not d:
+            continue
+        if is_free_blog_domain(d):
+            skipped_free_blog += 1
             continue
         if not db.query(Domain).filter(Domain.domain == d, Domain.mode == data.mode).first():
             db.add(Domain(domain=d, mode=data.mode))
             added += 1
     db.commit()
-    return {"added": added}
+    return {"added": added, "skipped_free_blog": skipped_free_blog}
 
 
 @router.post("/scrape")
@@ -888,8 +892,12 @@ def add_scraper_results_to_outreach(mode: str = "vendor", job_id: int = 0, db: S
 
     added = skipped_dup = skipped_suppressed = 0
     new_rows = []
+    skipped_free_blog = 0
     for r in results:
         email = (r.email or "").strip().lower()
+        if is_free_blog_domain(r.domain) or is_free_blog_domain(email):
+            skipped_free_blog += 1
+            continue
         if not email or "@" not in email:
             continue
         if email in existing:          # already in list (or seen earlier in this batch)
@@ -929,6 +937,7 @@ def add_scraper_results_to_outreach(mode: str = "vendor", job_id: int = 0, db: S
     total = db.query(OutreachEntry).filter(OutreachEntry.mode == mode).count()
     return {"added": added, "total": total,
             "skipped_duplicates": skipped_dup,
+            "skipped_free_blog": skipped_free_blog,
             "skipped_unsubscribed": skipped_suppressed}
 
 
@@ -2213,9 +2222,9 @@ def check_blog_sites(sites: str = ""):
     # SLOWEST site, not the sum. A generous budget means all sites report in
     # one go — previously slow ones timed out and only surfaced on the next
     # attempt, which felt like errors arriving one at a time.
-    BUDGET = 40
+    BUDGET = 12
     results = []
-    ex = ThreadPoolExecutor(max_workers=min(50, len(site_list)))
+    ex = ThreadPoolExecutor(max_workers=min(20, len(site_list)))
     try:
         futures = {ex.submit(_one, site): site for site in site_list}
         done, not_done = wait(futures.keys(), timeout=BUDGET)
@@ -2251,9 +2260,14 @@ def create_blog_job(name: str = "", sites: str = "", time_range: str = "1m",
                     db: Session = Depends(get_db)):
     """Create a blog research job. sites = comma/newline separated domains."""
     from .crm_models import BlogResearchJob
-    site_list = [s.strip() for s in re.split(r"[,\n]", sites) if s.strip()]
-    if not site_list:
+    raw_sites = [s.strip() for s in re.split(r"[,\n]", sites) if s.strip()]
+    site_list, skipped_free_blog = filter_free_blog_domains(raw_sites)
+    if not raw_sites:
         return {"error": "Add at least one blog site."}
+    if not site_list:
+        return {"error": "Free Blogspot/WordPress.com sites scraper check nahi karta. "
+                         "Baqi koi blog site add karo.",
+                "skipped_free_blog": len(skipped_free_blog)}
     job = BlogResearchJob(
         name=name or f"Research {datetime.utcnow().strftime('%b %d')}",
         sites=",".join(site_list), time_range=time_range,
@@ -2262,6 +2276,7 @@ def create_blog_job(name: str = "", sites: str = "", time_range: str = "1m",
     )
     db.add(job); db.commit(); db.refresh(job)
     return {"job_id": job.id, "name": job.name, "total_sites": len(site_list),
+            "skipped_free_blog": len(skipped_free_blog),
             "time_range": time_range}
 
 
@@ -2414,7 +2429,14 @@ def start_blog_job(job_id: int, db: Session = Depends(get_db)):
             j.phase = "articles"; j.summary = ""
             j.articles_checked = 0; j.articles_total = 0; j.current_site = ""
             bg.commit()
-            sites = [s for s in j.sites.split(",") if s]
+            sites, _skipped_free = filter_free_blog_domains(
+                [s for s in j.sites.split(",") if s])
+            if _skipped_free:
+                j.sites = ",".join(sites)
+                j.total_sites = len(sites)
+                bg.commit()
+                print(f"[BlogResearch] {len(_skipped_free)} free Blogspot/WordPress.com "
+                      "site(s) skipped")
             # Tell the extractor which domains we're researching, so a link
             # pointing back at one of them is never offered as a prospect.
             try:
@@ -2491,6 +2513,8 @@ def start_blog_job(job_id: int, db: Session = Depends(get_db)):
 
                 # Live callback: new link found -> save + fire email scrape NOW
                 def on_link(r):
+                    if is_free_blog_domain(r["target_domain"]):
+                        return
                     if r["target_domain"] in seen_domains:
                         return
                     seen_domains.add(r["target_domain"])
@@ -2785,7 +2809,8 @@ def blog_scrape_emails(job_id: int, db: Session = Depends(get_db)):
     domains = sorted({(l.target_domain or "").strip().lower()
                       for l in db.query(BlogResearchLink).filter(
                           BlogResearchLink.job_id == job_id).all()
-                      if l.target_domain and not l.email})
+                      if l.target_domain and not l.email
+                      and not is_free_blog_domain(l.target_domain)})
     if not domains:
         return {"to_scrape": 0, "note": "Sab domains ke email pehle se hain"}
 
@@ -2853,7 +2878,7 @@ def blog_scrape_emails(job_id: int, db: Session = Depends(get_db)):
 def list_blog_jobs(db: Session = Depends(get_db)):
     from .crm_models import BlogResearchJob, BlogResearchLink
     from sqlalchemy import func
-    jobs = db.query(BlogResearchJob).order_by(BlogResearchJob.id.desc()).all()
+    jobs = db.query(BlogResearchJob).order_by(BlogResearchJob.id.desc()).limit(100).all()
     # Target domains = distinct domains (links deduped hain, phir bhi asal
     # count DB se lo taake UI ka number kabhi andaza na ho)
     domain_counts = dict(
