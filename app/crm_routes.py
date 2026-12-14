@@ -2400,8 +2400,18 @@ def start_blog_job(job_id: int, db: Session = Depends(get_db)):
         try:
             bg = SessionLocal()
             j = bg.get(BlogResearchJob, job_id)
-            j.status = "running"; j.done_sites = 0; j.links_found = 0
-            j.articles_found = 0; j.emails_found = 0; j.phase = "articles"
+            # Restart par purane links DB mein rehte hain — counters 0 karne
+            # se UI "links 0" dikhata tha aur wohi domains dobara insert
+            # hokar duplicate ban jate thay. Purane domains seen mein daalo
+            # aur counters asal DB count se shuru karo.
+            _existing = bg.query(BlogResearchLink).filter(
+                BlogResearchLink.job_id == job_id).all()
+            j.status = "running"; j.done_sites = 0
+            j.links_found = len(_existing)
+            j.articles_found = 0
+            j.emails_found = sum(1 for _l in _existing
+                                 if _l.email_status == "found")
+            j.phase = "articles"; j.summary = ""
             j.articles_checked = 0; j.articles_total = 0; j.current_site = ""
             bg.commit()
             sites = [s for s in j.sites.split(",") if s]
@@ -2431,7 +2441,8 @@ def start_blog_job(job_id: int, db: Session = Depends(get_db)):
                           f"{', '.join(sorted(d for d in blog_research._OWN_DOMAINS))}")
             except Exception as oe:
                 print(f"[BlogResearch] Could not read our own domains: {oe}")
-            seen_domains = set()  # global dedupe across all sites
+            seen_domains = {_l.target_domain for _l in _existing}
+            _site_errors = []
 
             # Overall job deadline — a hard ceiling on the WHOLE research run.
             # Even if per-site timeouts misbehave or a background thread wedges
@@ -2534,6 +2545,7 @@ def start_blog_job(job_id: int, db: Session = Depends(get_db)):
                     import traceback
                     print(f"[BlogResearch] {site} ERROR: {e}")
                     traceback.print_exc()
+                    _site_errors.append(f"{site}: {e}")
 
                 _prog_base["checked"] += _prog_site["checked"]
                 _prog_base["total"] += _prog_site["total"]
@@ -2571,7 +2583,29 @@ def start_blog_job(job_id: int, db: Session = Depends(get_db)):
                     else:
                         bits.append(f"articles had {e0.get('anchors', 0)} link(s), none "
                                     f"pointing to other sites")
+                # 0 candidate / site error par khamosh "done" nahi — wajah
+                # summary mein saaf likho taake pata chale campaign kyun
+                # band hui. Pehle summary khaali reh jati thi.
+                _no_cand = run_stats.get("no_candidate_sites") or []
+                if _no_cand:
+                    bits.append("koi article nahi mila in site(s) se: "
+                                + ", ".join(_no_cand)
+                                + " — site khul nahi rahi, sitemap/WP API "
+                                  "jawab nahi de raha, ya is time range mein "
+                                  "koi naya article nahi. Time range barha "
+                                  "kar dobara Start karo")
+                if _site_errors:
+                    bits.append("error: " + "; ".join(_site_errors))
+                if not bits and not j.links_found:
+                    bits.append("koi link nahi mila — site check karke "
+                                "dobara Start karo")
                 j.summary = " · ".join(bits)
+                # Links 0 aur wajah site na khulna/error ho to status
+                # "error" rakho, "done" nahi — done ka matlab hai kaam
+                # ho gaya, jo yahan nahi hua.
+                if (not _stopped and not j.links_found
+                        and (_no_cand or _site_errors)):
+                    j.status = "error"
                 if j.summary:
                     print(f"[BlogResearch] Job {job_id} summary: {j.summary}")
             except Exception:
