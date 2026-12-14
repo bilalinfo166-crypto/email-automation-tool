@@ -15,6 +15,7 @@ from .database import get_db
 from .config import settings as _settings
 from .crm_models import ScraperJob, ScraperJobDomain, ScraperResult
 from . import scraper_jobs
+from .domain_filters import is_free_blog_domain
 
 router = APIRouter(prefix="/crm/scraper", tags=["scraper"])
 
@@ -107,7 +108,7 @@ def split_job(job_id: int, data: SplitIn, db: Session = Depends(get_db)):
             .filter(ScraperJobDomain.job_id == job_id,
                     ScraperJobDomain.status.in_(["pending", "scraping"]))
             .all())
-    domains = [d.domain for d in pend]
+    domains = [d.domain for d in pend if not is_free_blog_domain(d.domain)]
     if not domains:
         return {"batches": 0, "message": "No pending domains left to batch.",
                 "moved": 0}
@@ -182,7 +183,7 @@ def list_jobs(mode: str = "", db: Session = Depends(get_db)):
         q = q.filter(ScraperJob.mode == mode)
     return [{"id": j.id, "name": j.name, "mode": j.mode, "status": j.status,
              "total": j.total, "done": j.done, "emails_found": j.emails_found,
-             "created_at": j.created_at.isoformat()} for j in q.order_by(ScraperJob.id.desc()).all()]
+             "created_at": j.created_at.isoformat()} for j in q.order_by(ScraperJob.id.desc()).limit(100).all()]
 
 
 @router.get("/jobs/{job_id}")
@@ -239,6 +240,7 @@ async def job_live(job_id: int, dom_limit: int = 60, email_limit: int = 60):
     data = await _asyncio.to_thread(_read)
     if data is None:
         raise HTTPException(404, "Job not found")
+    data["error"] = scraper_jobs._prepare_errors.get(job_id, "")
     return data
 
 
