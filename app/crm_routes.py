@@ -2394,7 +2394,7 @@ def start_blog_job(job_id: int, db: Session = Depends(get_db)):
                 s.close()
 
         # Live email-scrape pool: fires as links come in, parallel to research
-        email_pool = _TPE(max_workers=50)   # scrape emails as fast as links are found
+        email_pool = _TPE(max_workers=8)   # 50 parallel par network saturate hokar homepage timeout ho jate thay, coverage girti thi
         email_futures = []
 
         try:
@@ -2402,6 +2402,7 @@ def start_blog_job(job_id: int, db: Session = Depends(get_db)):
             j = bg.get(BlogResearchJob, job_id)
             j.status = "running"; j.done_sites = 0; j.links_found = 0
             j.articles_found = 0; j.emails_found = 0; j.phase = "articles"
+            j.articles_checked = 0; j.articles_total = 0; j.current_site = ""
             bg.commit()
             sites = [s for s in j.sites.split(",") if s]
             # Tell the extractor which domains we're researching, so a link
@@ -2441,9 +2442,33 @@ def start_blog_job(job_id: int, db: Session = Depends(get_db)):
             # data proper scrape hoga. Pehle 20-min cap par baaki sites
             # skip hokar bhi job "done" dikhta tha.
 
+            # Live progress bases: pehli sites ke checked/total yahan jama
+            # hote hain, current site ka progress in par add hota hai taake
+            # UI mein hamesha poori job ka X / Y nazar aaye.
+            _prog_base = {"checked": 0, "total": 0}
+            _prog_site = {"checked": 0, "total": 0}
+
             for site in sites:
                 if _blog_stop.get(job_id, {}).get("stop"):
                     break
+                _prog_site = {"checked": 0, "total": 0}
+                try:
+                    jj = bg.get(BlogResearchJob, job_id)
+                    if jj:
+                        jj.current_site = site
+                        bg.commit()
+                except Exception:
+                    bg.rollback()
+
+                def on_progress(info, _site=site):
+                    _prog_site["checked"] = info.get("articles_checked", 0) or 0
+                    _prog_site["total"] = info.get("articles_total", 0) or 0
+                    jj = bg.get(BlogResearchJob, job_id)
+                    if jj:
+                        jj.articles_checked = _prog_base["checked"] + _prog_site["checked"]
+                        jj.articles_total = _prog_base["total"] + _prog_site["total"]
+                        jj.current_site = _site
+                        bg.commit()
 
                 # Live callback: article opened
                 def on_article(article_url, count):
@@ -2494,7 +2519,7 @@ def start_blog_job(job_id: int, db: Session = Depends(get_db)):
                         site, j.time_range, j.max_articles,
                         50, on_article, on_link,
                         lambda: _blog_stop.get(job_id, {}).get("stop", False),
-                        run_stats)
+                        run_stats, on_progress)
                     try:
                         _fut.result(timeout=SITE_BUDGET)
                         print(f"[BlogResearch] Done {site}")
@@ -2510,8 +2535,12 @@ def start_blog_job(job_id: int, db: Session = Depends(get_db)):
                     print(f"[BlogResearch] {site} ERROR: {e}")
                     traceback.print_exc()
 
+                _prog_base["checked"] += _prog_site["checked"]
+                _prog_base["total"] += _prog_site["total"]
                 jj = bg.get(BlogResearchJob, job_id)
                 jj.done_sites = (jj.done_sites or 0) + 1
+                jj.articles_checked = _prog_base["checked"]
+                jj.articles_total = _prog_base["total"]
                 bg.commit()
 
             j = bg.get(BlogResearchJob, job_id)
@@ -2788,11 +2817,39 @@ def blog_scrape_emails(job_id: int, db: Session = Depends(get_db)):
 
 @router.get("/blog/jobs")
 def list_blog_jobs(db: Session = Depends(get_db)):
-    from .crm_models import BlogResearchJob
+    from .crm_models import BlogResearchJob, BlogResearchLink
+    from sqlalchemy import func
     jobs = db.query(BlogResearchJob).order_by(BlogResearchJob.id.desc()).all()
+    # Target domains = distinct domains (links deduped hain, phir bhi asal
+    # count DB se lo taake UI ka number kabhi andaza na ho)
+    domain_counts = dict(
+        db.query(BlogResearchLink.job_id,
+                 func.count(func.distinct(BlogResearchLink.target_domain)))
+        .group_by(BlogResearchLink.job_id).all())
+
+    def _pct(j):
+        if j.status == "done" and (j.phase or "") in ("done", ""):
+            return 100
+        if (j.phase or "") == "emails":
+            return 95
+        if False:
+            return 100
+        total_sites = max(1, j.total_sites or 1)
+        per_site = max(1, j.max_articles or 150)
+        current = min(1.0, (j.articles_found or 0) / float(per_site * total_sites))
+        sites_frac = min(1.0, (j.done_sites or 0) / float(total_sites))
+        pct = int(round(max(sites_frac, current) * 100))
+        return min(99, pct) if j.status == "running" else pct
+
     return [{"id": j.id, "name": j.name, "status": j.status,
              "total_sites": j.total_sites, "done_sites": j.done_sites,
              "articles_found": j.articles_found or 0,
+             "articles_checked": getattr(j, "articles_checked", 0) or 0,
+             "articles_total": getattr(j, "articles_total", 0) or 0,
+             "current_site": getattr(j, "current_site", "") or "",
+             "max_articles": j.max_articles or 150,
+             "target_domains": domain_counts.get(j.id, 0),
+             "progress_pct": _pct(j),
              "links_found": j.links_found, "emails_found": j.emails_found or 0,
              "phase": j.phase or "", "time_range": j.time_range,
              "summary": getattr(j, "summary", "") or "",
