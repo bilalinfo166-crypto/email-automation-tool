@@ -4750,6 +4750,8 @@ function loadBlogJobs(){
         else phaseTxt='⏳ Working...';
       } else if(j.status==='done' && j.emails_found>0){
         phaseTxt='✅ '+j.emails_found+' emails ready';
+      } else if((j.status==='error'||j.links_found===0) && j.summary){
+        phaseTxt='⚠ '+j.summary;
       }
       var chk=j.articles_checked||0, tot=j.articles_total||0;
       var chkPct=tot>0?Math.min(100,Math.round(chk/tot*100)):0;
