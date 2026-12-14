@@ -23,6 +23,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 
 import requests
 from bs4 import BeautifulSoup
+from .domain_filters import is_free_blog_domain
 
 # Giant / premium sites to skip — these are huge authority sites we can't pitch
 # as guest-post clients (they don't buy our service). Only smaller business sites
@@ -36,7 +37,7 @@ SKIP_DOMAINS = {
     "snapchat.com", "threads.net", "mastodon.social", "discord.com",
     # Big tech
     "google.com", "goo.gl", "amazon.com", "apple.com", "microsoft.com",
-    "github.com", "gravatar.com", "wordpress.com", "wordpress.org",
+    "github.com", "gravatar.com", "wordpress.com", "blogspot.com", "wordpress.org",
     "adobe.com", "mozilla.org", "oracle.com", "ibm.com", "intel.com",
     "salesforce.com", "cloudflare.com", "googleapis.com", "gstatic.com",
     "googleusercontent.com", "play.google.com", "chrome.google.com",
@@ -76,13 +77,13 @@ SKIP_BRANDS = {
     "twitter", "microsoft", "apple", "ebay", "walmart", "aliexpress",
     "alibaba", "yahoo", "bing", "paypal", "netflix", "spotify", "wikipedia",
     "booking", "tripadvisor", "airbnb", "uber", "pinterest", "reddit",
-    "wordpress", "shopify", "etsy", "bbc", "cnn", "forbes", "reuters",
+    "shopify", "etsy", "bbc", "cnn", "forbes", "reuters",
     "bloomberg", "theguardian", "nytimes", "wikihow", "indeed", "glassdoor",
     "flipkart", "target", "bestbuy", "wikimedia", "wiktionary", "quora",
     # reference / big media / platforms — none of these buy guest posts
     "wikidata", "wikivoyage", "wikisource", "britannica", "dictionary",
     "investopedia", "healthline", "webmd", "mayoclinic", "medium",
-    "substack", "blogspot", "tumblr", "github", "gitlab", "stackoverflow",
+    "substack", "tumblr", "github", "gitlab", "stackoverflow",
     "stackexchange", "mozilla", "w3schools", "cloudflare", "adobe", "canva",
     "zoom", "slack", "notion", "figma", "hubspot", "salesforce", "wix",
     "squarespace", "godaddy", "statista", "gartner", "mckinsey",
@@ -161,6 +162,10 @@ def check_site(site):
     # being researched — using it here made the tool refuse the user's own
     # research sites ("techbullion.com is a giant news portal").
     bare = root.replace("www.", "")
+    if is_free_blog_domain(bare):
+        return {"ok": False, "reason": "free_blog_site",
+                "hint": f"'{bare}' free Blogspot/WordPress.com site hai — "
+                        "scraper isay check nahi karega."}
     if bare in NOT_BLOG_SITES:
         return {"ok": True, "reason": "large_portal",
                 "hint": f"'{bare}' is a very large portal, so it may return few "
@@ -172,9 +177,9 @@ def check_site(site):
     # Sites are checked in parallel, so a generous timeout costs nothing overall
     # — and it stops a merely-slow site being reported as dead.
     base = "https://" + root
-    html = _fetch_check(base, timeout=10)
+    html = _fetch_check(base, timeout=6)
     if not html:
-        html = _fetch_check("http://" + root, timeout=8)
+        html = _fetch_check("http://" + root, timeout=4)
     if not html:
         # Advisory only. Plenty of sites block a bare pre-check but crawl fine
         # during the real run, so this must never stop the job.
@@ -186,7 +191,7 @@ def check_site(site):
     # Two probes is enough here — the real run tries every variant.
     has_sitemap = False
     for sm in ["/sitemap.xml", "/post-sitemap.xml"]:
-        if _fetch_check(base + sm, timeout=6):
+        if _fetch_check(base + sm, timeout=3):
             has_sitemap = True
             break
 
@@ -256,6 +261,8 @@ def _root(url):
 
 
 def _is_skip(domain):
+    if is_free_blog_domain(domain):
+        return True
     d = domain.lower().replace("www.", "")
 
     # A bare IP address is never a guest-post prospect — it's usually a tracking
@@ -1346,6 +1353,11 @@ def research_site(site, time_range="1m", max_articles=30, workers=10,
       on_link(link_dict) — for each new external link found
       should_stop() — return True to abort immediately (checked per article)."""
     results = []
+    if is_free_blog_domain(site):
+        print(f"[BlogResearch] {_root(site)}: free Blogspot/WordPress.com site skipped")
+        if isinstance(on_stats, dict):
+            on_stats["skipped_free_blog"] = on_stats.get("skipped_free_blog", 0) + 1
+        return results
     if should_stop and should_stop():
         return results
     # 50 workers ek hi site ko hammer karke rate-limit/block karwa dete
@@ -1550,6 +1562,7 @@ def research_site(site, time_range="1m", max_articles=30, workers=10,
 
 def research_sites(sites, time_range="1m", max_articles=30, workers=5, progress=None):
     """Research multiple sites in parallel. Returns all discovered links."""
+    sites = [s for s in (sites or []) if not is_free_blog_domain(s)]
     all_results = []
     seen_targets = set()  # global dedupe across ALL sites
     with ThreadPoolExecutor(max_workers=workers) as ex:
