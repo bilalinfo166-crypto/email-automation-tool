@@ -24,6 +24,7 @@ from urllib.parse import urlparse
 from .database import SessionLocal
 from .crm_models import ScraperJob, ScraperJobDomain, ScraperResult
 from . import scraper, compliance
+from .domain_filters import domain_host, is_free_blog_domain
 
 _threads: dict[int, threading.Thread] = {}
 # In-memory stop flags — checked on EVERY domain so Stop is instant, not batched.
@@ -174,22 +175,18 @@ FREE_HOST_SUFFIXES = (
 def is_free_host(domain: str) -> bool:
     """True if the domain is on a free/hosted-subdomain provider (blogspot,
     wordpress.com, wix, etc). These are rejected by every scraper."""
-    d = (domain or "").strip().lower().replace("www.", "")
+    d = domain_host(domain)
     if not d:
+        return True
+    if is_free_blog_domain(d):
         return True
     return any(d == suf or d.endswith("." + suf) for suf in FREE_HOST_SUFFIXES)
 
 
 def normalize_domain(raw: str) -> str:
-    d = raw.strip().lower()
-    if not d:
-        return ""
-    if "//" not in d:
-        d = "https://" + d
-    host = urlparse(d).netloc or urlparse(d).path
-    host = host.replace("www.", "").split("/")[0].strip()
+    host = domain_host(raw)
     # Reject free-host domains outright — they never make good business leads.
-    if is_free_host(host):
+    if not host or is_free_host(host):
         return ""
     return host
 
@@ -289,7 +286,12 @@ def _prepare(job_id: int, domains: list[str], sheet_csv_url: str = ""):
             _fail_prepare(db, job, "No domains found.")
             return
 
-        _fill_domains(db, job, all_domains)
+        filled = _fill_domains(db, job, all_domains)
+        if not filled:
+            _fail_prepare(db, job,
+                "Koi eligible domain nahi mila. Free Blogspot/WordPress.com "
+                "sites scraper check nahi karta; baqi domain add karo.")
+            return
         _prepare_errors.pop(job_id, None)
         job.status = "queued"
         db.commit()
