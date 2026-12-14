@@ -2332,7 +2332,7 @@ def start_blog_job(job_id: int, db: Session = Depends(get_db)):
                 if not lk or lk.email_status != "pending":
                     return
                 try:
-                    res = _scraper.extract_domain(lk.target_domain)
+                    res = _scraper.extract_domain(lk.target_domain, mode="blog", seed_url=lk.target_url)
                     contacts = res.get("contacts", [])
                     email = ""
                     for c in contacts:
