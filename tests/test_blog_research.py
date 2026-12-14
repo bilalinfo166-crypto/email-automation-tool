@@ -59,3 +59,14 @@ def test_blocked_falls_back_to_wp_slug(monkeypatch):
     links, reason = b._extract_external_links(
         "https://blocked-blog.com/guest-post-article", b.date_window("1m"))
     assert reason == "ok" and links[0][0] == "paid-client.com"
+
+
+def test_extract_obfuscated_emails():
+    from app.scraper import _extract
+    html = ("info [at] acme [dot] com sales(at)beta.io "
+            "hello at gamma dot org contact@delta.com")
+    got = _extract(html)
+    assert "info@acme.com" in got
+    assert "sales@beta.io" in got
+    assert "hello@gamma.org" in got
+    assert "contact@delta.com" in got
