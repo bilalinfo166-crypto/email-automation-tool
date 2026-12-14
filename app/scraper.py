@@ -15,13 +15,13 @@ from bs4 import BeautifulSoup
 
 urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 
-DOMAIN_BUDGET = 32    # max seconds per domain. Most sites that have a public
+DOMAIN_BUDGET = 42    # max seconds per domain. Most sites that have a public
                       # email give it up on the homepage or /contact within a
                       # few seconds; sites that burn the full budget almost
                       # never have one. Lowering 18->11 roughly doubles
                       # throughput on big lists at a tiny cost in coverage.
-PAGE_TIMEOUT = 8      # homepage timeout
-PAGE_TIMEOUT_QUICK = 5  # subsequent pages
+PAGE_TIMEOUT = 7      # homepage timeout
+PAGE_TIMEOUT_QUICK = 4  # subsequent pages
 MAX_PAGES = 22         # check pages when email not found (was 9 — the last few
                       # rarely add an email but cost real time per domain)
 UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
@@ -39,7 +39,7 @@ import threading as _threading
 # Global cap: blog email pool 50 domains parallel chalata hai, har domain
 # ke andar pages bhi parallel hon to bina cap ke DNS/network saturate
 # hokar homepage hi timeout ho jata tha (coverage 65% -> 22% gir gayi thi).
-_FETCH_SEM = _threading.BoundedSemaphore(20)
+_FETCH_SEM = _threading.BoundedSemaphore(16)
 _s = requests.Session()
 _s.headers.update({"User-Agent": UA})
 _s.verify = False
@@ -112,7 +112,14 @@ def _valid_tld(dom):
     # Try two-part TLD first (co.uk, com.pk), then single
     two = ".".join(dom.rsplit(".", 2)[-2:]) if dom.count(".") >= 2 else ""
     one = dom.rsplit(".", 1)[-1] if "." in dom else ""
-    return two in VALID_TLDS or one in VALID_TLDS
+    if two in VALID_TLDS or one in VALID_TLDS:
+        return True
+    # List har nayi gTLD/ccTLD cover nahi karti thi — asal email reject ho
+    # jate thay. Alpha TLD 2-24 chars asal ho sakti hai; fragment/file
+    # wale cases _extract ke baqi checks pakad lete hain.
+    return bool(re.fullmatch(r"[a-z]{2,24}", one)) and one not in {
+        "can","con","cim","comm","davis","inte","local","internal","invalid",
+        "example","test","localhost","onion","arpa"}
 
 # Priority pages (most likely to have emails)
 P1_PATHS = ["/contact","/contact-us","/contactus","/about","/about-us","/aboutus",
@@ -186,7 +193,7 @@ def _get(url, to=None):
     return _get2(url, to)[0]
 
 
-def _get2(url, to=None):
+def _get2_impl(url, to=None):
     """Like _get but also returns WHY it failed, so the caller can decide
     whether trying other URL variations is worth it.
     Returns (html_or_None, reason) where reason is one of:
@@ -241,7 +248,26 @@ def _get2(url, to=None):
         return (None, "other")
     except: return None
 
-def _extract(html_text):
+def _get2(url, to=None):
+    # Global cap asal mein lagao — pehle semaphore bana tha lekin use hi
+    # nahi hota tha, 8 domains x 2 pages + article workers network/DNS
+    # saturate karke homepage timeout karwa dete thay.
+    with _FETCH_SEM:
+        return _get2_impl(url, to)
+
+
+def _is_challenge(html_text):
+    if not html_text:
+        return False
+    low = html_text[:6000].lower()
+    return any(m in low for m in (
+        "just a moment", "checking your browser", "cf-browser-verification",
+        "challenge-platform", "__cf_chl", "verifying you are human",
+        "enable javascript and cookies to continue", "attention required",
+        "ddos protection by", "please turn javascript on"))
+
+
+def _extract(html_text, root=None):
     """Extract emails from HTML using all methods. Returns set of clean emails."""
     found=set()
     # Raw regex
@@ -260,6 +286,24 @@ def _extract(html_text):
     for m in re.findall(r'href=["\']([^"\']*@[^"\']*)["\']',html_text):
         c=unquote(m).replace("mailto:","").strip().lower()
         if EMAIL_RE.match(c): found.add(c)
+    # JS-concatenated: 'info' + '@' + 'site.com' / "info"+"@"+"site.com"
+    for m in re.findall(r"['\"]([a-zA-Z0-9._%+\-]+)['\"]\s*\+\s*['\"]@['\"]\s*\+\s*['\"]([a-zA-Z0-9.\-]+\.[a-zA-Z]{2,24})['\"]", html_text):
+        found.add(m[0] + "@" + m[1])
+    # Split attributes: data-user="info" data-domain="site.com" (either order)
+    for m in re.findall(r'data-(?:user|name|local)=["\']([a-zA-Z0-9._%+\-]+)["\'][^>]{0,120}?data-(?:domain|host)=["\']([a-zA-Z0-9.\-]+\.[a-zA-Z]{2,24})["\']', html_text, re.I):
+        found.add(m[0] + "@" + m[1])
+    for m in re.findall(r'data-(?:domain|host)=["\']([a-zA-Z0-9.\-]+\.[a-zA-Z]{2,24})["\'][^>]{0,120}?data-(?:user|name|local)=["\']([a-zA-Z0-9._%+\-]+)["\']', html_text, re.I):
+        found.add(m[1] + "@" + m[0])
+    # Reversed text (CSS direction trick): moc.etis@ofni
+    for m in EMAIL_RE.findall(html_text[::-1]):
+        cand = m[::-1].lower()
+        _l, _, _d = cand.partition("@")
+        # Reversed trick sirf saaf alpha naam par — warna JS/crypto text
+        # se aes-256@rest.role jaisi jhooti emails banti hain (test mein pakra)
+        if (re.fullmatch(r"[a-z][a-z._-]*", _l)
+                and re.fullmatch(r"[a-z-]+(\.[a-z-]+)*\.[a-z]{2,24}", _d)
+                and _d.rsplit(".",1)[-1] in VALID_TLDS):
+            found.add(cand)
     # BeautifulSoup
     try:
         soup=BeautifulSoup(html_text,"html.parser")
@@ -289,7 +333,8 @@ def _extract(html_text):
     # (email@site.com, me@brand.com, name@corp.com). Placeholder detection relies on
     # domain (example.com etc.) + JUNK_RE instead, so real emails are never wrongly skipped.
     PLACEHOLDER_LOCALS = {"exemple","yourname","youremail","johndoe","janedoe",
-                          "firstname","lastname","dummy","placeholder","undefined"}
+                          "firstname","lastname","dummy","placeholder","undefined",
+                          "jane.cooper","john.doe","jane.doe","john.smith","jane.smith"}
     clean=set()
     # A "domain" that ends in a file/image extension isn't a real domain — these
     # come from filenames like 08.28.53@2x.jpeg being mistaken for an address.
@@ -311,8 +356,19 @@ def _extract(html_text):
         if re.match(r'^\d{1,2}[.\-]\d{1,2}[.\-]\d{1,2}', local): continue
         if re.match(r'^\d+x\d*$', local): continue   # "2x", "1024x768"
         if not re.match(r'^[a-z0-9][a-z0-9.\-]*\.[a-z]{2,24}$',dom): continue
-        # REAL TLD CHECK — reject fake TLDs like .davis .can .inte .con
-        if not _valid_tld(dom): continue
+        # REAL TLD CHECK — known TLD hamesha ok. Unknown alpha TLD sirf
+        # tab jab domain apni site/brand se match kare, warna JS strings
+        # se aes-256@rest.role, connections@checkout.standard jaisi
+        # jhooti emails banti hain (asal test mein pakri gayin).
+        _tld = dom.rsplit(".",1)[-1]
+        _two = ".".join(dom.rsplit(".",2)[-2:]) if dom.count(".")>=2 else ""
+        if _tld not in VALID_TLDS and _two not in VALID_TLDS:
+            if not root:
+                continue
+            _brand = root.split(".")[0]
+            if not (dom == root or dom.endswith("."+root)
+                    or (len(_brand) >= 5 and _brand in dom.split("."))):
+                continue
         # Reject all-numeric domain part (337-216-4423.inte)
         parts=dom.rsplit(".",1)
         if re.match(r'^[\d.\-]+$',parts[0]): continue
@@ -689,7 +745,7 @@ def _sitemap_urls(base, root, get_fn, budget_fn, max_urls=8):
 
 
 
-def _fetch_many(urls, budget_fn, max_workers=2):
+def _fetch_many(urls, budget_fn, max_workers=4):
     """Pages halki parallel (2) fetch — zyada parallel par network saturate
     hokar homepage timeout ho jata tha. Hard deadline: budget khatam to
     ruk jao, queue mein phanse threads ka wait nahi. Timeout wali page
@@ -699,13 +755,13 @@ def _fetch_many(urls, budget_fn, max_workers=2):
     urls = [u for u in dict.fromkeys(urls) if u]
     if not urls or budget_fn() <= 1:
         return out
-    deadline = time.time() + min(budget_fn(), 24)
+    deadline = time.time() + min(budget_fn(), 18)
     def _one(u):
         remain = deadline - time.time()
         if remain <= 1:
             return u, None
         h, why = _get2(u, min(PAGE_TIMEOUT_QUICK, remain))
-        if not h and why in ("timeout", "other") and deadline - time.time() > 8:
+        if not h and why in ("timeout", "other") and deadline - time.time() > 10:
             h, why = _get2(u, min(PAGE_TIMEOUT_QUICK, deadline - time.time()))
         return u, h
     ex = ThreadPoolExecutor(max_workers=min(max_workers, len(urls)))
@@ -753,7 +809,7 @@ def _social_links(base, html_text):
     return out[:4]
 
 
-def extract_domain(domain, mode="vendor"):
+def extract_domain(domain, mode="vendor", seed_url=None):
     """FAST-FIRST: find email quickly, move on. Max 15 seconds."""
     start=time.time()
     root=_root(domain)
@@ -784,25 +840,40 @@ def extract_domain(domain, mode="vendor"):
     if not home and not done(): home=_get("https://www."+root, min(PAGE_TIMEOUT, budget()))
     if not home and not done(): home=_get("http://"+root, min(PAGE_TIMEOUT, budget()))
     if not home and not done(): home=_get("http://www."+root, min(PAGE_TIMEOUT, budget()))
+    if home and _is_challenge(home):
+        # Cloudflare challenge page "home" nahi hai — www/http variant try
+        # karo, warna aage ke saare guessed pages bhi block hi milenge.
+        for _alt in ("https://www."+root, "http://"+root, "http://www."+root):
+            if done(): break
+            _h=_get(_alt, min(PAGE_TIMEOUT, budget()))
+            if _h and not _is_challenge(_h):
+                home=_h; break
     if not home:
         return {"domain":root,"contacts":[],"status":"site not reachable",
                 "vendor_signals":{},"client_category":"","elapsed":round(time.time()-start,1)}
     # Update base to actual URL (after redirects)
-    emails=_extract(home)
+    emails=_extract(home, root)
     source={e:base for e in emails}
     loaded=[base]
 
     # Discover internal links from homepage
     discovered=_discover(base,root,home)
 
+    def _usable(e):
+        dom=e.partition("@")[2]
+        if dom.startswith(root+"."):
+            return False
+        return dom==root or dom.endswith("."+root) or dom in FREE
     def _have():
-        return any(e.partition("@")[2]==root or e.partition("@")[2].endswith("."+root)
-                   for e in emails)
+        # Sirf wohi email gino jo akhir mein keep bhi hoga — pehle junk/
+        # cross-domain email milte hi search ruk jati thi aur asal email
+        # wala contact page kabhi khulta hi nahi tha.
+        return any(_usable(e) for e in emails)
 
     def _absorb(pages_html):
         for pg, h in pages_html.items():
             loaded.append(pg)
-            new=_extract(h)
+            new=_extract(h, root)
             for e in new:
                 if e not in source: source[e]=pg
             emails.update(new)
@@ -810,39 +881,71 @@ def extract_domain(domain, mode="vendor"):
                 if u not in discovered:
                     discovered.append(u)
 
+    # 1.5) Seed page — Blog Research ka target_url (guest post / landing
+    # page) aksar footer/contact email rakhta hai. Pehle sirf domain
+    # scrape hota tha, ye page kabhi check hi nahi hota tha.
+    if seed_url and not _have() and not done():
+        _seed = seed_url.split("#")[0]
+        if _seed and _seed.rstrip("/") != base.rstrip("/"):
+            _absorb(_fetch_many([_seed], budget))
+
     # 2) Homepage par domain email mil gaya to wahin ruk jao — speed stable.
     # Warna stage by stage: pehle asal discovered contact/about, phir guessed.
     if not _have() and not done():
         p1=[u for u in discovered
             if any(k in urlparse(u).path.lower()
-                   for k in ["contact","about","privacy","legal","terms","team","author"])]
-        _absorb(_fetch_many(p1[:4], budget))
-    if not _have() and not done():
-        guessed=[base+path for path in P1_PATHS if base+path not in loaded]
-        _absorb(_fetch_many(guessed[:10], budget))
-
-    # 2.5) Sitemap se asal contact/about/team page
+                   for k in ["contact","about","team","author","advertise",
+                             "write","guest","privacy","legal","terms"])]
+        _absorb(_fetch_many(p1[:6], budget))
+    # Sitemap se asal contact/about/team page — guessed paths se PEHLE.
+    # Pehle 10 guessed 404 pages budget kha jate thay aur sitemap/WP/
+    # social stage tak pohanchte hi nahi thay. Yahi coverage girata tha.
     if not _have() and not done():
         sm_pages = _sitemap_urls(base, root, _get, budget, max_urls=8)
         _absorb(_fetch_many([u for u in sm_pages if u not in loaded][:6], budget))
-
-    # 3) P2: team/author/advertise/write-for-us waghera
-    if not _have() and not done():
-        p2=[u for u in discovered if u not in loaded and
-            any(k in urlparse(u).path.lower()
-                for k in ["blog","advertise","write","guest","team","support",
-                          "author","people","press","media","partnership"])]
-        _absorb(_fetch_many(p2[:6], budget))
-    if not _have() and not done():
-        guessed=[base+path for path in P2_PATHS if base+path not in loaded]
-        _absorb(_fetch_many(guessed[:12], budget))
-
-    # 4) WordPress REST API + social / link-in-bio public profiles
+    # WordPress REST API + social / link-in-bio public profiles
     if not _have() and not done():
         extra = [base+"/wp-json/wp/v2/users?per_page=20",
+                 base+"/?rest_route=/wp/v2/users&per_page=20",
                  base+"/wp-json/wp/v2/pages?search=contact&per_page=5"]
         extra += _social_links(base, home)
         _absorb(_fetch_many(extra, budget))
+    # Guessed high-value paths sirf ab, aur kam tadaad mein
+    if not _have() and not done():
+        guessed=[base+path for path in
+                 ["/contact","/contact-us","/about","/about-us","/team",
+                  "/advertise","/write-for-us","/privacy-policy","/imprint",
+                  "/support","/get-in-touch","/pages/contact"]
+                 if base+path not in loaded]
+        _absorb(_fetch_many(guessed, budget))
+    if not _have() and not done():
+        p2=[u for u in discovered if u not in loaded]
+        _absorb(_fetch_many(p2[:8], budget))
+    if not _have() and not done():
+        guessed=[base+path for path in P2_PATHS if base+path not in loaded]
+        _absorb(_fetch_many(guessed[:12], budget))
+    # Aakhri rasta: RDAP public registration email + Wayback snapshot of
+    # contact/about (site ab block kare to purana public page). Dono
+    # sirf public data, koi guessed email nahi banaya jata.
+    if not _have() and budget() > 6:
+        try:
+            _absorb(_fetch_many(["https://rdap.org/domain/"+root], budget))
+        except Exception:
+            pass
+    if not _have() and budget() > 8:
+        try:
+            _cdx = _get("https://web.archive.org/cdx/search/cdx?url="+root+
+                        "/contact*&output=text&limit=3&filter=statuscode:200",
+                        min(5, budget()))
+            _snaps=[]
+            for _line in (_cdx or "").splitlines()[:3]:
+                _parts=_line.split()
+                if len(_parts) >= 3:
+                    _snaps.append("https://web.archive.org/web/"+_parts[1]+"/"+_parts[2])
+            if _snaps:
+                _absorb(_fetch_many(_snaps[:2], budget))
+        except Exception:
+            pass
 
     # Vendor signals (lightweight — just checks loaded page URLs)
     vs=_sigs(loaded, home, base) if mode=="vendor" else {}
@@ -868,9 +971,16 @@ def extract_domain(domain, mode="vendor"):
         # Founder/team ka personal email aksar dusri domain par hota hai aur
         # sirf contact/about/team/author page par milta hai — wo asal lead hai.
         src=(source.get(e,"") or "").lower()
+        if src.rstrip("/") == base.rstrip("/"):
+            return True
+        # Brand label share kare to apni hi dusri domain hai
+        _brand = root.split(".")[0]
+        if len(_brand) >= 5 and _brand in dom.split("."):
+            return True
         return any(k in src for k in ("contact","about","team","author","people",
                                       "staff","press","leadership","founder",
-                                      "linktr","beacons","about.me","bio."))
+                                      "linktr","beacons","about.me","bio.",
+                                      "rdap.org","web.archive.org"))
     emails={e for e in emails if _keep(e)}
     contacts=[]
     _mx_cache={}
