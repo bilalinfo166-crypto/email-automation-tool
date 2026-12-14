@@ -12,6 +12,7 @@ import re, time, html as html_mod
 from urllib.parse import urlparse, urljoin, unquote
 import requests, urllib3
 from bs4 import BeautifulSoup
+from .domain_filters import domain_host, is_free_blog_domain
 
 urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 
@@ -812,7 +813,15 @@ def _social_links(base, html_text):
 def extract_domain(domain, mode="vendor", seed_url=None):
     """FAST-FIRST: find email quickly, move on. Max 15 seconds."""
     start=time.time()
-    root=_root(domain)
+    root=domain_host(domain)
+    # Bilal rule, enforced at the lowest level so Blog Research, SEO Finder,
+    # autopilot and every direct caller skip free Blogspot/WordPress sites
+    # before any network request is made. Baqi domains normal scrape hoti hain.
+    if is_free_blog_domain(root):
+        return {"domain":root,"contacts":[],"status":"skipped_free_blog",
+                "error":"Free Blogspot/WordPress.com site skipped",
+                "vendor_signals":{},"client_category":"",
+                "elapsed":round(time.time()-start,1)}
     if not root or _blocked(root):
         return {"domain":root,"contacts":[],"status":"skipped","vendor_signals":{},"client_category":""}
 
