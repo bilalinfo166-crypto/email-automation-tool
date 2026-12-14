@@ -390,27 +390,51 @@ def _decode_body(r):
     return r.text
 
 
+_FETCH_SEM = threading.BoundedSemaphore(16)
+
+
 def _fetch_status(url, timeout=12):
-    """(text, status) — text sirf 200 par. Status is liye chahiye taake
-    Cloudflare 403 ko 'wouldn't load' ki jagah sahi 'blocked' kaha jaye aur
-    fallback (AMP / WordPress API) chalaya ja sake. Connection error aur
-    rate-limit par ek retry bhi hai — pehle ek jhatka = article gaya."""
+    """(text, status) — text sirf 200 par. Tuple timeout (connect, read),
+    stream size/deadline cap, 429/502/503/504 par backoff retry, aur
+    global semaphore taake article + discovery + email pool mil kar
+    network/DNS saturate na karein — wahi saturation "wouldn't load"
+    ki sab se bari wajah thi."""
     status = None
-    for attempt in range(2):
+    for attempt in range(3):
         try:
-            r = _session.get(url, timeout=timeout, allow_redirects=True)
-            status = r.status_code
-            if status in (429, 503) and attempt == 0:
-                time.sleep(2)
-                continue
-            if status == 200:
-                text = _decode_body(r)
-                if text and text.count("\ufffd") > len(text) * 0.1:
-                    return None, status
-                return text, status
-            return None, status
+            with _FETCH_SEM:
+                r = _session.get(url, timeout=(4, timeout),
+                                 allow_redirects=True, stream=True)
+                try:
+                    status = r.status_code
+                    if status in (429, 502, 503, 504) and attempt < 2:
+                        time.sleep(1.5 * (attempt + 1))
+                        continue
+                    if status != 200:
+                        return None, status
+                    chunks, total = [], 0
+                    deadline = time.time() + timeout + 5
+                    for chunk in r.iter_content(chunk_size=65536):
+                        if not chunk:
+                            continue
+                        chunks.append(chunk); total += len(chunk)
+                        if total >= 2_500_000 or time.time() > deadline:
+                            break
+                    raw = b"".join(chunks)
+                finally:
+                    r.close()
+            if raw[:2] == b"\x1f\x8b":
+                import gzip
+                try:
+                    raw = gzip.decompress(raw)
+                except Exception:
+                    pass
+            text = raw.decode(r.encoding or "utf-8", "replace")
+            if text and text.count("\ufffd") > len(text) * 0.1:
+                return None, status
+            return text, status
         except Exception:
-            if attempt == 0:
+            if attempt < 2:
                 time.sleep(1)
                 continue
     return None, status
@@ -647,13 +671,14 @@ def _wp_discover(site, window, limit):
     after = window[0].strftime("%Y-%m-%dT%H:%M:%S")
     before = window[1].strftime("%Y-%m-%dT%H:%M:%S")
     endpoints = [base + "/wp-json/wp/v2/posts",
-                 base + "/?rest_route=/wp/v2/posts"]
+                 base + "/?rest_route=/wp/v2/posts",
+                 "https://www." + root + "/wp-json/wp/v2/posts"]
     out = []
     for ep in endpoints:
         page = 1
-        while len(out) < limit and page <= 10:
+        while len(out) < limit and page <= 20:
             data = _wp_get_json(ep, params={
-                "per_page": min(100, limit), "page": page,
+                "per_page": min(25, limit), "page": page,
                 "after": after, "before": before,
                 "orderby": "date", "order": "desc",
                 "_fields": "link,date_gmt,date,content,slug",
@@ -671,7 +696,7 @@ def _wp_discover(site, window, limit):
                 out.append((link, dstr))
                 if len(out) >= limit:
                     break
-            if len(data) < min(100, limit):
+            if len(data) < min(25, limit):
                 break
             page += 1
         if out:
@@ -687,13 +712,21 @@ def _wp_by_slug(article_url):
     slug = urlparse(article_url).path.rstrip("/").split("/")[-1]
     if not slug:
         return None
-    data = _wp_get_json(f"https://{root}/wp-json/wp/v2/posts", params={
-        "slug": slug, "_fields": "link,date_gmt,date,content"})
-    if isinstance(data, list) and data:
-        post = data[0]
-        content = ((post.get("content") or {}).get("rendered") or "")
-        if content:
-            return (post.get("date_gmt") or post.get("date") or "", content)
+    from urllib.parse import unquote as _uq
+    for _slug in dict.fromkeys([slug, _uq(slug)]):
+        for _base in (f"https://{root}", f"https://www.{root}"):
+            for _type in ("posts", "pages"):
+                for _ep in (f"{_base}/wp-json/wp/v2/{_type}",
+                            f"{_base}/?rest_route=/wp/v2/{_type}"):
+                    data = _wp_get_json(_ep, params={
+                        "slug": _slug,
+                        "_fields": "link,date_gmt,date,content"}, timeout=10)
+                    if isinstance(data, list) and data:
+                        post = data[0]
+                        content = ((post.get("content") or {}).get("rendered") or "")
+                        if content:
+                            return (post.get("date_gmt") or post.get("date") or "",
+                                    content)
     return None
 
 
@@ -809,11 +842,11 @@ def _find_articles(site, max_articles=30, time_range="1m", workers=50,
     # after another was the single slowest step — on a site with no numbered
     # sitemaps it burned minutes before a single article was read.
     # index files first, then the numbered guesses
-    post_sitemaps = [base + ix for ix in index_urls] + post_sitemaps[:12]
-    # de-dupe while keeping order
+    _index_first = [base + ix for ix in index_urls]
+    _guessed_sm = post_sitemaps[:8]
     seen_sm = set()
-    post_sitemaps = [u for u in post_sitemaps
-                     if not (u in seen_sm or seen_sm.add(u))][:45]
+    post_sitemaps = [u for u in _index_first
+                     if not (u in seen_sm or seen_sm.add(u))]
     all_entries = []
 
     def _grab_sitemap(url):
@@ -855,18 +888,27 @@ def _find_articles(site, max_articles=30, time_range="1m", workers=50,
     early_listing = [(base, "Home"), (base + "/blog", "Blog"), (base + "/news", "News"),
                      (base + "/articles", "Articles"), (base + "/insights", "Insights"),
                      (base + "/resources", "Resources"), (base + "/posts", "Posts")]
-    ex = ThreadPoolExecutor(max_workers=min(12, workers, len(post_sitemaps) + len(early_listing)))
+    ex = ThreadPoolExecutor(max_workers=6)
     early_pages = []
     try:
-        listing_futs = {ex.submit(_fetch, url, 6): (url, label)
-                        for url, label in early_listing}
         futs = [ex.submit(_grab_sitemap, sm) for sm in post_sitemaps]
         for f in as_completed(futs, timeout=40):
             try:
                 all_entries.extend(f.result())
             except Exception:
                 continue
+        if not all_entries:
+            # Index se kuch nahi mila tabhi guessed post-sitemaps probe karo
+            futs = [ex.submit(_grab_sitemap, sm) for sm in _guessed_sm]
+            for f in as_completed(futs, timeout=40):
+                try:
+                    all_entries.extend(f.result())
+                except Exception:
+                    continue
+        listing_futs = {ex.submit(_fetch, url, 6): (url, label)
+                        for url, label in early_listing}
     except Exception:
+        listing_futs = {}
         pass   # take whatever came back in time
     # Listing pages (homepage/blog/news) hamesha collect karo — pehle ye
     # sirf exception par hota tha, normal success par phenk diye jate thay
@@ -1016,7 +1058,7 @@ def _find_articles(site, max_articles=30, time_range="1m", workers=50,
             html = _fetch(page_url, timeout=6)
             return (page_url, label, html)
 
-        ex2 = ThreadPoolExecutor(max_workers=max(1, min(workers, len(listing_pages))))
+        ex2 = ThreadPoolExecutor(max_workers=max(1, min(6, len(listing_pages))))
         try:
             if not listing_pages:
                 raise StopIteration
@@ -1087,21 +1129,43 @@ def _extract_external_links(article_url, cutoff=None):
         html, _status = _fetch_status(article_url)
         if html and _is_cloudflare_blocked(html):
             html, _status = None, 403
-        if not html:
-            # 2) AMP version — aksar Cloudflare se bach jata hai
-            for _amp in (article_url.rstrip("/") + "/amp/",
-                         article_url.rstrip("/") + "/?amp=1"):
-                _h, _s = _fetch_status(_amp, timeout=12)
+        if not html and _status != 404:
+            # 2) AMP / print / mobile variants — aksar Cloudflare se bach jate hain
+            _u = article_url.rstrip("/")
+            for _amp in (_u + "/amp/", _u + "/?amp=1", _u + "?output=1",
+                         _u + "/?outputType=amp", _u + "?m=1"):
+                _h, _s = _fetch_status(_amp, timeout=10)
+                if _h and not _is_cloudflare_blocked(_h):
+                    html = _h
+                    break
+        if not html and _status not in (404,):
+            # 2.5) www / http host variant (bare host block, www khula)
+            _p = urlparse(article_url)
+            _host = _p.netloc
+            _alts = []
+            if not _host.startswith("www."):
+                _alts.append(article_url.replace("://" + _host,
+                                                 "://www." + _host, 1))
+            if article_url.startswith("https://"):
+                _alts.append("http://" + article_url[8:])
+            for _alt in _alts:
+                _h, _s = _fetch_status(_alt, timeout=10)
                 if _h and not _is_cloudflare_blocked(_h):
                     html = _h
                     break
         if not html:
-            # 3) WordPress API slug se
+            # 3) WordPress API slug se (posts + pages, www + rest_route)
             _wp = _wp_by_slug(article_url)
             if _wp:
                 pub_override = _parse_date(_wp[0])
                 html = ("<article><div class='entry-content'>" + _wp[1] +
                         "</div></article>")
+        if not html and _status != 404:
+            # 4) Article RSS feed — WP/Ghost/Blogger sab dete hain
+            _h, _s = _fetch_status(article_url.rstrip("/") + "/feed/",
+                                   timeout=10)
+            if _h and "<item" in _h:
+                html = _h
         if not html:
             return [], ("blocked" if _status in (401, 403, 429)
                         else "unreachable")
@@ -1286,7 +1350,7 @@ def research_site(site, time_range="1m", max_articles=30, workers=10,
         return results
     # 50 workers ek hi site ko hammer karke rate-limit/block karwa dete
     # thay — articles "wouldn't load" ho jate thay. 12 kaafi hain.
-    workers = max(1, min(int(workers or 10), 12))
+    workers = max(1, min(int(workers or 10), 8))
     # Candidate pool max se bara rakho: sitemap ke purane-modified articles
     # date check mein girte hain, un par rukna nahi — agle candidates
     # parhte raho jab tak max_articles VALID articles na parh liye jayein.
@@ -1333,6 +1397,37 @@ def research_site(site, time_range="1m", max_articles=30, workers=10,
     _emit_progress()
     print(f"[BlogResearch] {_root(site)}: {len(article_pairs)} candidate(s), "
           f"target {max_articles} valid article(s), {workers} workers")
+    _failed_pairs = []
+
+    def _record(article, date_str, links):
+        counter[0] += 1
+        if on_article:
+            try: on_article(article, counter[0])
+            except Exception: pass
+        pub_date = ""
+        if date_str:
+            d = _parse_date(date_str)
+            if d:
+                pub_date = d.strftime("%Y-%m-%d")
+        if not pub_date:
+            pub_date = _last_article_date.get(article, "")
+        for target_domain, target_url in links:
+            if target_domain in global_seen_domains:
+                continue
+            global_seen_domains.add(target_domain)
+            link_data = {
+                "source_site": _root(site),
+                "source_article": article,
+                "target_domain": target_domain,
+                "target_url": target_url,
+                "published_date": pub_date,
+                "category": categories.get(article, ""),
+            }
+            results.append(link_data)
+            if on_link:
+                try: on_link(link_data)
+                except Exception: pass
+
     deadline = time.time() + 600
     idx = 0
     _empty_batches = 0
@@ -1350,7 +1445,7 @@ def research_site(site, time_range="1m", max_articles=30, workers=10,
                 and stats["ok"] == 0 and stats["no_links"] == 0):
             print(f"[BlogResearch] {_root(site)}: site jawab nahi de rahi, ruk raha hoon")
             break
-        batch = article_pairs[idx:idx + 40]
+        batch = article_pairs[idx:idx + max(8, min(24, (max_articles - counter[0]) + 8))]
         idx += len(batch)
         _batch_valid = 0
         _batch_old = 0
@@ -1376,35 +1471,11 @@ def research_site(site, time_range="1m", max_articles=30, workers=10,
                 # fail article "Articles" count mein nahi aayega aur
                 # uski jagah agla candidate parha jayega (backfill).
                 if reason not in ("ok", "no_links"):
+                    if reason in ("unreachable", "blocked"):
+                        _failed_pairs.append((article, date_str, reason))
                     _emit_progress()
                     continue
-                counter[0] += 1
-                if on_article:
-                    try: on_article(article, counter[0])
-                    except Exception: pass
-                pub_date = ""
-                if date_str:
-                    d = _parse_date(date_str)
-                    if d:
-                        pub_date = d.strftime("%Y-%m-%d")
-                if not pub_date:
-                    pub_date = _last_article_date.get(article, "")
-                for target_domain, target_url in links:
-                    if target_domain in global_seen_domains:
-                        continue
-                    global_seen_domains.add(target_domain)
-                    link_data = {
-                        "source_site": _root(site),
-                        "source_article": article,
-                        "target_domain": target_domain,
-                        "target_url": target_url,
-                        "published_date": pub_date,
-                        "category": categories.get(article, ""),
-                    }
-                    results.append(link_data)
-                    if on_link:
-                        try: on_link(link_data)
-                        except Exception: pass
+                _record(article, date_str, links)
                 _emit_progress()
         except Exception as e:
             print(f"[BlogResearch] {_root(site)}: batch ruk gaya "
@@ -1420,6 +1491,39 @@ def research_site(site, time_range="1m", max_articles=30, workers=10,
                 break
         else:
             _empty_batches = 0
+
+    # Dusri pass: jo articles load fail hue thay unhein halki concurrency
+    # (3 workers) par dobara try karo. Pehli pass mein 8 article workers +
+    # 8 email domains ka bojh hota hai; aksar fail transient rate-limit
+    # hota hai aur dusri pass mein article khul jata hai. Yahi 112
+    # "wouldn't load" ko kam karega.
+    if (_failed_pairs and counter[0] < max_articles
+            and not (should_stop and should_stop())
+            and time.time() < deadline):
+        print(f"[BlogResearch] {_root(site)}: {len(_failed_pairs)} failed "
+              f"article(s) dusri pass mein retry karta hoon...")
+        time.sleep(2)
+        _retry = [(a, d) for a, d, _r in _failed_pairs]
+        _old_reason = {a: r for a, d, r in _failed_pairs}
+        ex = ThreadPoolExecutor(max_workers=3)
+        try:
+            futures = [ex.submit(_do_article, p) for p in _retry]
+            for fut in as_completed(futures, timeout=240):
+                if counter[0] >= max_articles:
+                    break
+                try:
+                    article, date_str, links, reason = fut.result()
+                except Exception:
+                    continue
+                if reason in ("ok", "no_links"):
+                    stats[_old_reason.get(article, "unreachable")] -= 1
+                    stats[reason] = stats.get(reason, 0) + 1
+                    _record(article, date_str, links)
+                    _emit_progress()
+        except Exception:
+            pass
+        finally:
+            ex.shutdown(wait=False, cancel_futures=True)
 
     for smp in _no_link_samples:
         print(f"[BlogResearch]   no-links example: {smp.get('url','')}")
