@@ -2694,10 +2694,12 @@ input:focus,select:focus,textarea:focus{outline:none;border-color:var(--sn-viole
             <div class="blog-stat" style="background:var(--panel-2);border:1px solid var(--line);border-radius:10px;padding:12px 14px">
               <div style="font-size:11px;color:var(--muted);display:flex;align-items:center;gap:5px">📄 Articles</div>
               <div id="blogStatArticles" style="font-family:var(--disp);font-size:24px;font-weight:700;margin-top:4px">0</div>
+              <div id="blogStatArticlesSub" style="font-size:11px;color:var(--muted);margin-top:2px">checked 0 / 0 (0%)</div>
             </div>
             <div class="blog-stat" style="background:var(--panel-2);border:1px solid var(--line);border-radius:10px;padding:12px 14px">
               <div style="font-size:11px;color:var(--muted);display:flex;align-items:center;gap:5px">🔗 Links</div>
               <div id="blogStatLinks" style="font-family:var(--disp);font-size:24px;font-weight:700;margin-top:4px;color:var(--brand)">0</div>
+              <div id="blogStatLinksSub" style="font-size:11px;color:var(--muted);margin-top:2px">0 target domains</div>
             </div>
             <div class="blog-stat" style="background:var(--panel-2);border:1px solid var(--line);border-radius:10px;padding:12px 14px">
               <div style="font-size:11px;color:var(--muted);display:flex;align-items:center;gap:5px">📧 Emails</div>
@@ -2706,7 +2708,12 @@ input:focus,select:focus,textarea:focus{outline:none;border-color:var(--sn-viole
             <div class="blog-stat" style="background:var(--panel-2);border:1px solid var(--line);border-radius:10px;padding:12px 14px">
               <div style="font-size:11px;color:var(--muted);display:flex;align-items:center;gap:5px">🎯 Sites</div>
               <div id="blogStatSites" style="font-family:var(--disp);font-size:24px;font-weight:700;margin-top:4px">0 / 0</div>
+              <div id="blogStatSitesSub" style="font-size:11px;color:var(--muted);margin-top:2px"></div>
             </div>
+          </div>
+          <div id="blogProgressWrap" style="display:none;margin-bottom:14px">
+            <div style="display:flex;justify-content:space-between;font-size:11.5px;color:var(--muted);font-weight:600;margin-bottom:5px"><span id="blogProgressLabel">Live progress</span><span id="blogProgressPct">0%</span></div>
+            <div style="height:8px;background:var(--panel-2);border-radius:99px;overflow:hidden"><div id="blogProgressBar" style="height:100%;width:0%;background:var(--brand);border-radius:99px;transition:width .6s"></div></div>
           </div>
           <!-- Live phase bar -->
           <div id="blogPhaseBar" style="display:none;margin-bottom:14px;padding:10px 14px;background:var(--brand-wash);border-radius:9px;font-size:12.5px;color:var(--brand-ink);font-weight:600;align-items:center;gap:8px">
@@ -4744,8 +4751,19 @@ function loadBlogJobs(){
       } else if(j.status==='done' && j.emails_found>0){
         phaseTxt='✅ '+j.emails_found+' emails ready';
       }
+      var chk=j.articles_checked||0, tot=j.articles_total||0;
+      var chkPct=tot>0?Math.min(100,Math.round(chk/tot*100)):0;
+      var liveTxt='Sites '+(j.done_sites||0)+'/'+(j.total_sites||0)+
+        ' · Articles checked '+chk+'/'+tot+' ('+chkPct+'%)'+
+        ' · Links '+(j.links_found||0)+' · Domains '+(j.target_domains||0)+
+        ' · Emails '+(j.emails_found||0)+
+        (j.status==='running'&&j.current_site?' · Ab: '+j.current_site:'');
+      var progBar=(j.status==='running'||j.status==='done')
+        ? '<div style="height:6px;background:var(--panel-2);border-radius:99px;margin-top:6px;overflow:hidden"><div style="height:100%;width:'+(j.progress_pct||0)+'%;background:var(--brand);border-radius:99px;transition:width .6s"></div></div>'+
+          '<div style="font-size:10px;color:var(--muted);margin-top:3px">'+liveTxt+' · '+(j.progress_pct||0)+'%</div>'
+        : '<div style="font-size:10px;color:var(--muted);margin-top:3px">'+liveTxt+'</div>';
       return '<div class="srow" style="grid-template-columns:1.3fr .8fr .6fr .7fr .9fr;cursor:pointer" onclick="selectBlogJob('+j.id+')">'+
-      '<div><div style="font-weight:600">'+j.name+'</div><div style="font-size:10px;color:var(--muted)">'+(j.autopilot?'⚡ Autopilot · ':'')+j.time_range+(phaseTxt?' · '+phaseTxt:'')+'</div></div>'+
+      '<div><div style="font-weight:600">'+j.name+'</div><div style="font-size:10px;color:var(--muted)">'+(j.autopilot?'⚡ Autopilot · ':'')+j.time_range+(phaseTxt?' · '+phaseTxt:'')+'</div>'+progBar+'</div>'+
       '<div style="font-size:12px">'+j.done_sites+' / '+j.total_sites+'</div>'+
       '<div style="color:var(--brand);font-weight:600">'+j.links_found+'</div>'+
       '<div><span class="pill '+(j.status==='done'?'g':j.status==='running'?'b':'')+'" style="'+(j.status==='running'?'display:inline-flex;align-items:center;gap:6px':'')+'">'+(j.status==='running'?'<span class="run-spin"></span>running':j.status)+'</span></div>'+
@@ -4813,6 +4831,27 @@ function loadBlogJobStats(id){
     animateCount('blogStatEmails', j.emails_found||0);
     var sites=document.getElementById('blogStatSites');
     if(sites) sites.textContent=(j.done_sites||0)+' / '+(j.total_sites||0);
+    var chk=j.articles_checked||0, tot=j.articles_total||0;
+    var chkPct=tot>0?Math.min(100,Math.round(chk/tot*100)):0;
+    var aSub=document.getElementById('blogStatArticlesSub');
+    if(aSub) aSub.textContent='checked '+chk+' / '+tot+' ('+chkPct+'%)';
+    var lSub=document.getElementById('blogStatLinksSub');
+    if(lSub) lSub.textContent=(j.target_domains||0)+' target domains';
+    var sSub=document.getElementById('blogStatSitesSub');
+    if(sSub) sSub.textContent=(j.status==='running'&&j.current_site)?('ab: '+j.current_site):'';
+    var pw=document.getElementById('blogProgressWrap');
+    if(pw){
+      pw.style.display=(j.status==='running'||j.status==='done')?'block':'none';
+      var pb=document.getElementById('blogProgressBar');
+      if(pb) pb.style.width=(j.progress_pct||0)+'%';
+      var pp=document.getElementById('blogProgressPct');
+      if(pp) pp.textContent=(j.progress_pct||0)+'%';
+      var pl=document.getElementById('blogProgressLabel');
+      if(pl) pl.textContent='Sites '+(j.done_sites||0)+'/'+(j.total_sites||0)+
+        ' · Articles checked '+chk+'/'+tot+' ('+chkPct+'%)'+
+        ' · Links '+(j.links_found||0)+' · Domains '+(j.target_domains||0)+
+        ' · Emails '+(j.emails_found||0);
+    }
     // Phase bar
     var bar=document.getElementById('blogPhaseBar'), txt=document.getElementById('blogPhaseText');
     if(bar&&txt){
