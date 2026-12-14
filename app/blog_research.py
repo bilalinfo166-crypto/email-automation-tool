@@ -1274,7 +1274,8 @@ def _extract_external_links(article_url, cutoff=None):
 
 
 def research_site(site, time_range="1m", max_articles=30, workers=10,
-                  on_article=None, on_link=None, should_stop=None, on_stats=None):
+                  on_article=None, on_link=None, should_stop=None, on_stats=None,
+                  on_progress=None):
     """Research one blog site: find articles, extract external links.
     Articles processed in PARALLEL (10 workers). Live callbacks:
       on_article(article_url, count) — as each article is opened
@@ -1308,6 +1309,20 @@ def research_site(site, time_range="1m", max_articles=30, workers=10,
         links, reason = _extract_external_links(article, cutoff)
         return (article, date_str, links, reason)
 
+    checked = [0]
+
+    def _emit_progress():
+        if on_progress:
+            try:
+                on_progress({"site": _root(site),
+                             "articles_checked": checked[0],
+                             "articles_total": len(article_pairs),
+                             "articles_valid": counter[0],
+                             "links_found": len(results)})
+            except Exception:
+                pass
+
+    _emit_progress()
     print(f"[BlogResearch] {_root(site)}: {len(article_pairs)} candidate(s), "
           f"target {max_articles} valid article(s), {workers} workers")
     deadline = time.time() + 600
@@ -1344,6 +1359,7 @@ def research_site(site, time_range="1m", max_articles=30, workers=10,
                 except Exception:
                     continue
                 stats[reason] = stats.get(reason, 0) + 1
+                checked[0] += 1
                 if reason in ("ok", "no_links"):
                     _batch_valid += 1
                 elif reason == "too_old":
@@ -1352,6 +1368,7 @@ def research_site(site, time_range="1m", max_articles=30, workers=10,
                 # fail article "Articles" count mein nahi aayega aur
                 # uski jagah agla candidate parha jayega (backfill).
                 if reason not in ("ok", "no_links"):
+                    _emit_progress()
                     continue
                 counter[0] += 1
                 if on_article:
@@ -1380,6 +1397,7 @@ def research_site(site, time_range="1m", max_articles=30, workers=10,
                     if on_link:
                         try: on_link(link_data)
                         except Exception: pass
+                _emit_progress()
         except Exception as e:
             print(f"[BlogResearch] {_root(site)}: batch ruk gaya "
                   f"({type(e).__name__}) — agla batch try karta hoon")
@@ -1411,6 +1429,7 @@ def research_site(site, time_range="1m", max_articles=30, workers=10,
     if isinstance(on_stats, dict):
         for k, v in stats.items():
             on_stats[k] = on_stats.get(k, 0) + v
+    _emit_progress()
     return results
 
 
