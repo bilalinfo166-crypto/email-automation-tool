@@ -390,26 +390,34 @@ def _decode_body(r):
     return r.text
 
 
-def _fetch(url, timeout=8):
-    try:
-        r = _session.get(url, timeout=timeout, allow_redirects=True)
-        # Rate-limited (Cloudflare 1015 usually comes as 429 or 503) — back off once
-        if r.status_code in (429, 503):
-            time.sleep(2)
-            try:
-                r = _session.get(url, timeout=timeout, allow_redirects=True)
-            except Exception:
-                return None
-        if r.status_code == 200:
-            text = _decode_body(r)
-            # If it still looks like binary garbage (lots of non-text bytes),
-            # bail so we don't feed junk into the parser.
-            if text and text.count("\ufffd") > len(text) * 0.1:
-                return None
-            return text
-    except Exception:
-        pass
-    return None
+def _fetch_status(url, timeout=12):
+    """(text, status) — text sirf 200 par. Status is liye chahiye taake
+    Cloudflare 403 ko 'wouldn't load' ki jagah sahi 'blocked' kaha jaye aur
+    fallback (AMP / WordPress API) chalaya ja sake. Connection error aur
+    rate-limit par ek retry bhi hai — pehle ek jhatka = article gaya."""
+    status = None
+    for attempt in range(2):
+        try:
+            r = _session.get(url, timeout=timeout, allow_redirects=True)
+            status = r.status_code
+            if status in (429, 503) and attempt == 0:
+                time.sleep(2)
+                continue
+            if status == 200:
+                text = _decode_body(r)
+                if text and text.count("\ufffd") > len(text) * 0.1:
+                    return None, status
+                return text, status
+            return None, status
+        except Exception:
+            if attempt == 0:
+                time.sleep(1)
+                continue
+    return None, status
+
+
+def _fetch(url, timeout=12):
+    return _fetch_status(url, timeout=timeout)[0]
 
 
 def _parse_sitemap_entries(xml):
@@ -504,19 +512,18 @@ def _date_from_html(html):
         return None
     # 1) Open Graph / article meta tags
     for pat in [
-        r'property=["\']article:published_time["\'][^>]*content=["\']([^"\']+)["\']',
-        r'content=["\']([^"\']+)["\'][^>]*property=["\']article:published_time["\']',
-        r'name=["\']publish[-_]?date["\'][^>]*content=["\']([^"\']+)["\']',
-        r'name=["\']date["\'][^>]*content=["\']([^"\']+)["\']',
+        r'(?:property|name)=["\'](?:article:published_time|og:published_time|article:published|publish[-_]?date|published[-_]?date|date|dc\.date(?:\.issued)?|citation_date|parsely-pub-date|sailthru\.date)["\'][^>]*content=["\']([^"\']+)["\']',
+        r'content=["\']([^"\']+)["\'][^>]*(?:property|name)=["\'](?:article:published_time|og:published_time|publish[-_]?date|published[-_]?date)["\']',
         r'itemprop=["\']datePublished["\'][^>]*content=["\']([^"\']+)["\']',
+        r'content=["\']([^"\']+)["\'][^>]*itemprop=["\']datePublished["\']',
     ]:
         m = re.search(pat, html, re.I)
         if m:
             d = _parse_date(m.group(1))
             if d:
                 return d
-    # 2) JSON-LD "datePublished":"2020-..."
-    m = re.search(r'"datePublished"\s*:\s*"([^"]+)"', html)
+    # 2) JSON-LD "datePublished":"2020-..." (single quotes bhi)
+    m = re.search(r'["\']datePublished["\']\s*:\s*["\']([^"\']+)["\']', html)
     if m:
         d = _parse_date(m.group(1))
         if d:
@@ -538,8 +545,19 @@ def _date_from_html(html):
             if d:
                 return d
 
-    # No trustworthy date. Return None so the caller KEEPS the article and reads
-    # its links — dropping a page on a guess is how good prospects get missed.
+    # 4) Article/main container ke andar pehla <time datetime>. Sidebar wale
+    #    time tags container se bahar hote hain, is liye ye mehfooz hai.
+    #    Pehle ye step nahi tha aur date na milne par article phenk diya
+    #    jata tha ("no confirmable date") chahe wo bilkul naya ho.
+    try:
+        soup = BeautifulSoup(html, "html.parser")
+        container = soup.find("article") or soup.find("main") or soup
+        for t in container.find_all("time", attrs={"datetime": True}):
+            d = _parse_date(t.get("datetime"))
+            if d and 2000 <= d.year <= datetime.utcnow().year + 1:
+                return d
+    except Exception:
+        pass
     return None
 
 
@@ -587,16 +605,112 @@ _confirmed_dates = {}
 # _find_articles() call and read by research_site().
 _last_categories = {}
 
+# Homepage/blog/category listing se mile articles — ye abhi site ke front
+# par hain, matlab recent hain. Relative range (1m waghera) mein date na
+# mile to bhi inhein phenka nahi jayega; exact custom range mein strict.
+_listing_articles = {}
+_exact_window = [False]
 
-def _find_articles(site, max_articles=30, time_range="1m", workers=50):
+# WordPress REST API se mila article content: url -> (date_str, html).
+# Bohat si sites (TechBullion jaisi) Cloudflare se article page block kar
+# deti hain lekin wp-json khula hota hai — wahan se asal publish date aur
+# poora content (external links sameet) mil jata hai.
+_wp_content = {}
+
+
+def _wp_get_json(url, params=None, timeout=20):
+    for attempt in range(2):
+        try:
+            r = _session.get(url, params=params, timeout=timeout)
+            if r.status_code == 200:
+                return r.json()
+            if r.status_code in (429, 503) and attempt == 0:
+                time.sleep(2)
+                continue
+            return None
+        except Exception:
+            if attempt == 0:
+                time.sleep(1)
+    return None
+
+
+def _wp_discover(site, window, limit):
+    """WordPress REST API se exact window ke posts lao.
+
+    Sitemap ka lastmod MODIFIED date hoti hai — purane updated articles
+    naye lagte hain, quota bhar jata hai, phir HTML date check unhein
+    'outside window' keh kar phenk deta hai aur links 0 reh jate hain.
+    WP API asal PUBLISH date deti hai aur content bhi, is liye ye pehla
+    rasta hai. Returns [(url, date_str)] ya [] agar site WordPress nahi."""
+    root = _root(site)
+    base = "https://" + root
+    after = window[0].strftime("%Y-%m-%dT%H:%M:%S")
+    before = window[1].strftime("%Y-%m-%dT%H:%M:%S")
+    endpoints = [base + "/wp-json/wp/v2/posts",
+                 base + "/?rest_route=/wp/v2/posts"]
+    out = []
+    for ep in endpoints:
+        page = 1
+        while len(out) < limit and page <= 10:
+            data = _wp_get_json(ep, params={
+                "per_page": min(100, limit), "page": page,
+                "after": after, "before": before,
+                "orderby": "date", "order": "desc",
+                "_fields": "link,date_gmt,date,content,slug",
+            })
+            if not isinstance(data, list) or not data:
+                break
+            for post in data:
+                link = (post.get("link") or "").split("#")[0].rstrip("/")
+                if not link or _root(link) != root:
+                    continue
+                dstr = post.get("date_gmt") or post.get("date") or ""
+                content = ((post.get("content") or {}).get("rendered") or "")
+                if content:
+                    _wp_content[link] = (dstr, content)
+                out.append((link, dstr))
+                if len(out) >= limit:
+                    break
+            if len(data) < min(100, limit):
+                break
+            page += 1
+        if out:
+            print(f"[BlogResearch] {root}: WordPress API gave {len(out)} "
+                  f"in-window post(s) with content")
+            return out
+    return out
+
+
+def _wp_by_slug(article_url):
+    """Ek article ka content WP API se slug ke zariye (Cloudflare fallback)."""
+    root = _root(article_url)
+    slug = urlparse(article_url).path.rstrip("/").split("/")[-1]
+    if not slug:
+        return None
+    data = _wp_get_json(f"https://{root}/wp-json/wp/v2/posts", params={
+        "slug": slug, "_fields": "link,date_gmt,date,content"})
+    if isinstance(data, list) and data:
+        post = data[0]
+        content = ((post.get("content") or {}).get("rendered") or "")
+        if content:
+            return (post.get("date_gmt") or post.get("date") or "", content)
+    return None
+
+
+def _find_articles(site, max_articles=30, time_range="1m", workers=50,
+                   wp_limit=None):
     """Find recent article URLs from a blog site within the time range.
-    Prefers sitemap (real dated posts, newest-first). Filters out articles
-    older than the cutoff using sitemap <lastmod> dates and URL-embedded dates."""
+    Pehle WordPress API (asal publish date + content), phir sitemap aur
+    listing pages. max_articles candidate pool hai — research_site in mein
+    se valid articles parhta hai aur purane/undated par rukta nahi."""
     root = _root(site)
     base = "https://" + root
     articles = []  # list of (url, date_str)
     seen = set()
     _confirmed_dates.clear()   # fresh per site — no stale confirmations
+    _listing_articles.clear()
+    _wp_content.clear()
+    _exact_window[0] = isinstance(time_range, str) and time_range.startswith("custom:")
     article_category = {}   # article url -> the section it was found under
 
     # Exact date window: range se bahar ka article (purana ho ya range ke
@@ -611,12 +725,27 @@ def _find_articles(site, max_articles=30, time_range="1m", workers=50):
             return False  # no date info — HTML date check baad mein karega
         return not _in_window(d, window)
 
-    def _add(url, lastmod=""):
+    _NON_ARTICLE = {"", "blog", "news", "articles", "about", "about-us",
+                    "contact", "contact-us", "privacy", "privacy-policy",
+                    "terms", "advertise", "sitemap", "login", "register",
+                    "tag", "tags", "category", "categories", "author",
+                    "authors", "page", "feed", "search", "shop", "pricing"}
+
+    def _add(url, lastmod="", listing=False):
         u = url.split("#")[0].split("?")[0].rstrip("/")
         if u in seen or _root(u) != root or u.endswith(".xml"):
             return
+        # Homepage aur listing/utility pages article nahi hain — pehle
+        # homepage bhi "article" gin kar slot kha jata tha.
+        segs = [s for s in urlparse(u).path.lower().split("/") if s]
+        if not segs or segs[-1] in _NON_ARTICLE:
+            return
+        if any(s in ("tag", "category", "author", "page", "feed") for s in segs):
+            return
         if _too_old(u, lastmod):
             return
+        if listing:
+            _listing_articles[u] = True
         # If discovery gave a real date (sitemap lastmod or a date in the URL)
         # AND it's inside the window, remember that — the strict HTML-date check
         # in extraction will trust it even if the page itself has no date.
@@ -626,7 +755,23 @@ def _find_articles(site, max_articles=30, time_range="1m", workers=50):
         seen.add(u)
         articles.append((u, lastmod))
 
-    # 1. SITEMAP FIRST. Big WordPress sites split posts across MANY numbered
+    # 0. WORDPRESS API FIRST — asal publish date + poora content. Jitne
+    #    articles chahiye utne mil jayein to sitemap ki zaroorat hi nahi
+    #    (sitemap lastmod modified date hoti hai, wahi asal bug tha).
+    _wp_want = wp_limit or max_articles
+    try:
+        for _u, _d in _wp_discover(site, window, _wp_want):
+            _add(_u, _d)
+    except Exception as _e:
+        print(f"[BlogResearch] {root}: WP API check failed ({_e}) — sitemap try karta hoon")
+    if len(articles) >= _wp_want or len(articles) >= 50:
+        # WP API ne kaafi in-window posts de diye — sitemap/listing ki
+        # lambi crawl skip karo. Wahi crawl blocked sites par atkti thi
+        # aur purane-modified articles se pool bharti thi.
+        _last_categories.clear()
+        return articles[:max_articles]
+
+    # 1. SITEMAP. Big WordPress sites split posts across MANY numbered
     # sitemaps (post-sitemap.xml, post-sitemap2.xml, post-sitemap3.xml...).
     # In Yoast, HIGHER numbers usually hold the NEWEST posts. We gather from the
     # sitemap index if present, PLUS follow numbered sitemaps until they run out.
@@ -804,7 +949,7 @@ def _find_articles(site, max_articles=30, time_range="1m", workers=50):
             if not path or not _looks_like_article(path):
                 continue
             before = len(articles)
-            _add(full)          # date is checked inside _add
+            _add(full, listing=True)
             if len(articles) > before:
                 got += 1
             if len(articles) >= max_articles:
@@ -903,7 +1048,7 @@ def _find_articles(site, max_articles=30, time_range="1m", workers=50):
                 if not path or not _looks_like_article(path):
                     continue
                 before = len(articles)
-                _add(full)
+                _add(full, listing=True)
                 if len(articles) > before:
                     article_category[articles[-1][0]] = label
                 if len(articles) >= max_articles:
@@ -929,13 +1074,37 @@ def _extract_external_links(article_url, cutoff=None):
     links, related-post widgets, share buttons, author bios, CTAs, image-only
     links, and rel=sponsored links. Keeps only real in-content anchor links."""
     root = _root(article_url)
-    html = _fetch(article_url)
+    pub_override = None
+    html = None
+    # 1) WordPress API content pehle se hai to page fetch hi nahi karna —
+    #    Cloudflare wali sites par yahi asal rasta hai.
+    _cached = _wp_content.get(article_url.rstrip("/"))
+    if _cached:
+        pub_override = _parse_date(_cached[0])
+        html = ("<article><div class='entry-content'>" + _cached[1] +
+                "</div></article>")
     if not html:
-        return [], "unreachable"
-
-    # Cloudflare rate-limit / access-denied page — no real content, skip quietly
-    if _is_cloudflare_blocked(html):
-        return [], "blocked"
+        html, _status = _fetch_status(article_url)
+        if html and _is_cloudflare_blocked(html):
+            html, _status = None, 403
+        if not html:
+            # 2) AMP version — aksar Cloudflare se bach jata hai
+            for _amp in (article_url.rstrip("/") + "/amp/",
+                         article_url.rstrip("/") + "/?amp=1"):
+                _h, _s = _fetch_status(_amp, timeout=12)
+                if _h and not _is_cloudflare_blocked(_h):
+                    html = _h
+                    break
+        if not html:
+            # 3) WordPress API slug se
+            _wp = _wp_by_slug(article_url)
+            if _wp:
+                pub_override = _parse_date(_wp[0])
+                html = ("<article><div class='entry-content'>" + _wp[1] +
+                        "</div></article>")
+        if not html:
+            return [], ("blocked" if _status in (401, 403, 429)
+                        else "unreachable")
 
     # STRICT date enforcement. The user wants only articles inside the selected
     # window — nothing older, and nothing whose date we can't confirm.
@@ -945,16 +1114,20 @@ def _extract_external_links(article_url, cutoff=None):
     #     date (recorded in _confirmed_dates)       -> keep
     #   - no date anywhere                           -> skip ("no_date"), because
     #     we can't prove it's inside the window
-    pub = _date_from_html(html)
+    pub = pub_override or _date_from_html(html)
     if cutoff is not None:
         window = cutoff if isinstance(cutoff, tuple) else (cutoff, datetime.max)
         if pub is not None:
             if not _in_window(pub, window):
                 return [], "too_old"
         else:
-            # HTML had no date — only keep if a date was already confirmed
-            # in-window at the discovery stage (sitemap lastmod / URL date).
-            if not _confirmed_dates.get(article_url):
+            # Date nahi mili. Sitemap/URL se confirm ho to rakho. Listing
+            # page (homepage/blog) se mila article abhi front par hai —
+            # relative range mein wo recent hi hai, phenko mat. Exact
+            # custom range mein strict raho, wahan date lazmi hai.
+            if not _confirmed_dates.get(article_url) and not (
+                    _listing_articles.get(article_url.rstrip("/"))
+                    and not _exact_window[0]):
                 return [], "no_date"
     # remembered so the caller can show a date even when the sitemap had none
     _last_article_date[article_url] = pub.strftime("%Y-%m-%d") if pub else ""
@@ -1042,9 +1215,8 @@ def _extract_external_links(article_url, cutoff=None):
             href = a["href"].strip()
             if not href.startswith("http"):
                 continue
-            rel = " ".join(a.get("rel", [])).lower() if a.get("rel") else ""
-            if "sponsored" in rel:
-                continue
+            # rel=sponsored NAHI phenkna — sponsored link matlab paid
+            # placement, aur paid placement wala hi hamara hot client hai.
             target_root = _root(href)
             if not target_root:
                 continue
@@ -1111,15 +1283,20 @@ def research_site(site, time_range="1m", max_articles=30, workers=10,
     results = []
     if should_stop and should_stop():
         return results
-    article_pairs = _find_articles(site, max_articles, time_range, workers=workers)
-    categories = dict(_last_categories)   # snapshot before the next site runs  # list of (url, date)
+    # 50 workers ek hi site ko hammer karke rate-limit/block karwa dete
+    # thay — articles "wouldn't load" ho jate thay. 12 kaafi hain.
+    workers = max(1, min(int(workers or 10), 12))
+    # Candidate pool max se bara rakho: sitemap ke purane-modified articles
+    # date check mein girte hain, un par rukna nahi — agle candidates
+    # parhte raho jab tak max_articles VALID articles na parh liye jayein.
+    # Pehle 150 ki list mein 105 purane + 25 undated + 20 fail = links 0.
+    pool = min(max_articles * 4, 600)
+    article_pairs = _find_articles(site, pool, time_range, workers=workers,
+                                   wp_limit=max_articles)
+    categories = dict(_last_categories)
     global_seen_domains = set()
     counter = [0]
-
-    # Exact window for the per-article date safety net (article's own HTML)
     cutoff = date_window(time_range)
-
-    # Why articles produced nothing — so "0 links" can be explained
     stats = {"ok": 0, "no_links": 0, "too_old": 0, "unreachable": 0,
              "blocked": 0, "stopped": 0, "no_date": 0}
     _no_link_samples.clear()
@@ -1131,64 +1308,92 @@ def research_site(site, time_range="1m", max_articles=30, workers=10,
         links, reason = _extract_external_links(article, cutoff)
         return (article, date_str, links, reason)
 
-    print(f"[BlogResearch] {_root(site)}: reading {len(article_pairs)} article(s) "
-          f"with {workers} workers")
-    # Hard ceiling per site so one slow site can never stall the whole job.
-    ARTICLE_BUDGET = 180  # seconds
-    ex = ThreadPoolExecutor(max_workers=workers)
-    try:
-        futures = [ex.submit(_do_article, p) for p in article_pairs]
-        for fut in as_completed(futures, timeout=ARTICLE_BUDGET):
-            # Stop fast: as soon as the flag is set, stop collecting results
-            if should_stop and should_stop():
-                for f in futures:
-                    f.cancel()
-                break
-            try:
-                article, date_str, links, reason = fut.result()
-            except Exception:
-                continue
-            stats[reason] = stats.get(reason, 0) + 1
-            # An article outside the chosen time range was never really
-            # "processed" — don't count it, or the numbers mislead.
-            if reason == "too_old":
-                continue
-            counter[0] += 1
-            if on_article:
-                try: on_article(article, counter[0])
-                except Exception: pass
-            # Clean the date to just YYYY-MM-DD for display
-            pub_date = ""
-            if date_str:
-                d = _parse_date(date_str)
-                if d:
-                    pub_date = d.strftime("%Y-%m-%d")
-            if not pub_date:
-                # no sitemap date — use the date printed in the article itself
-                pub_date = _last_article_date.get(article, "")
-            for target_domain, target_url in links:
-                if target_domain in global_seen_domains:
+    print(f"[BlogResearch] {_root(site)}: {len(article_pairs)} candidate(s), "
+          f"target {max_articles} valid article(s), {workers} workers")
+    deadline = time.time() + 600
+    idx = 0
+    _empty_batches = 0
+    while idx < len(article_pairs):
+        if should_stop and should_stop():
+            break
+        if counter[0] >= max_articles:
+            break
+        if time.time() > deadline:
+            print(f"[BlogResearch] {_root(site)}: time budget — "
+                  f"{counter[0]} valid article(s) parh liye")
+            break
+        # Site poori blocked/unreachable ho to 600 candidates zaya na karo
+        if (stats["blocked"] + stats["unreachable"] >= 60
+                and stats["ok"] == 0 and stats["no_links"] == 0):
+            print(f"[BlogResearch] {_root(site)}: site jawab nahi de rahi, ruk raha hoon")
+            break
+        batch = article_pairs[idx:idx + 40]
+        idx += len(batch)
+        _batch_valid = 0
+        _batch_old = 0
+        ex = ThreadPoolExecutor(max_workers=workers)
+        try:
+            futures = [ex.submit(_do_article, p) for p in batch]
+            for fut in as_completed(futures, timeout=240):
+                if should_stop and should_stop():
+                    for f in futures:
+                        f.cancel()
+                    break
+                try:
+                    article, date_str, links, reason = fut.result()
+                except Exception:
                     continue
-                global_seen_domains.add(target_domain)
-                link_data = {
-                    "source_site": _root(site),
-                    "source_article": article,
-                    "target_domain": target_domain,
-                    "target_url": target_url,
-                    "published_date": pub_date,
-                    "category": categories.get(article, ""),
-                }
-                results.append(link_data)
-                if on_link:
-                    try: on_link(link_data)
+                stats[reason] = stats.get(reason, 0) + 1
+                if reason in ("ok", "no_links"):
+                    _batch_valid += 1
+                elif reason == "too_old":
+                    _batch_old += 1
+                # Sirf asal parha gaya article ginna hai. Purana/undated/
+                # fail article "Articles" count mein nahi aayega aur
+                # uski jagah agla candidate parha jayega (backfill).
+                if reason not in ("ok", "no_links"):
+                    continue
+                counter[0] += 1
+                if on_article:
+                    try: on_article(article, counter[0])
                     except Exception: pass
-    except Exception as e:
-        print(f"[BlogResearch] {_root(site)}: stopped reading early ({type(e).__name__}) "
-              f"— moving on with what was collected")
-    finally:
-        # Don't wait on stragglers — a single unresponsive article shouldn't
-        # hold up the rest of the run.
-        ex.shutdown(wait=False, cancel_futures=True)
+                pub_date = ""
+                if date_str:
+                    d = _parse_date(date_str)
+                    if d:
+                        pub_date = d.strftime("%Y-%m-%d")
+                if not pub_date:
+                    pub_date = _last_article_date.get(article, "")
+                for target_domain, target_url in links:
+                    if target_domain in global_seen_domains:
+                        continue
+                    global_seen_domains.add(target_domain)
+                    link_data = {
+                        "source_site": _root(site),
+                        "source_article": article,
+                        "target_domain": target_domain,
+                        "target_url": target_url,
+                        "published_date": pub_date,
+                        "category": categories.get(article, ""),
+                    }
+                    results.append(link_data)
+                    if on_link:
+                        try: on_link(link_data)
+                        except Exception: pass
+        except Exception as e:
+            print(f"[BlogResearch] {_root(site)}: batch ruk gaya "
+                  f"({type(e).__name__}) — agla batch try karta hoon")
+        finally:
+            ex.shutdown(wait=False, cancel_futures=True)
+        # Lagataar 2 batch sirf purane articles ke aayein aur valid mil
+        # chuke hon to aage bhi purane hi honge — waqt zaya na karo.
+        if _batch_valid == 0 and _batch_old >= len(batch) * 0.9 and counter[0] > 0:
+            _empty_batches += 1
+            if _empty_batches >= 2:
+                print(f"[BlogResearch] {_root(site)}: baqi candidates purane hain, ruk raha hoon")
+                break
+        else:
+            _empty_batches = 0
 
     for smp in _no_link_samples:
         print(f"[BlogResearch]   no-links example: {smp.get('url','')}")
