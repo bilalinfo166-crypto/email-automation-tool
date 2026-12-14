@@ -11,6 +11,8 @@ from __future__ import annotations
 import re, time
 from urllib.parse import quote_plus, urlparse
 
+from .domain_filters import is_free_blog_domain
+
 try:
     import requests
     from bs4 import BeautifulSoup
@@ -40,6 +42,8 @@ def _root(url: str) -> str:
 
 
 def _skip(host: str) -> bool:
+    if is_free_blog_domain(host):
+        return True
     if any(host == s or host.endswith("." + s) for s in _SKIP_HOSTS):
         return True
     # Also reject free/hosted-subdomain providers (blogspot, wordpress.com, wix…)
@@ -50,7 +54,7 @@ def _skip(host: str) -> bool:
         return False
 
 
-def search_domains(keyword: str, location: str = "", max_results: int = 30):
+def search_domains(keyword: str, location: str = "", max_results: int = 30, deadline_seconds: float = 12):
     """Return candidate agency domains for a keyword (+optional location).
     Tries DuckDuckGo's HTML endpoints (public, no key). Directories/socials are
     filtered out so what's left is agencies' own sites. If DDG blocks the
@@ -67,11 +71,16 @@ def search_domains(keyword: str, location: str = "", max_results: int = 30):
     ]
     found, seen = [], set()
     last_err = ""
+    deadline = time.monotonic() + max(1.0, float(deadline_seconds or 12))
     for base, data in endpoints:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0.5:
+            last_err = "search timeout"
+            break
         try:
             r = requests.post(base, headers={"User-Agent": _UA,
                               "Accept": "text/html", "Referer": "https://duckduckgo.com/"},
-                              timeout=15, data=data)
+                              timeout=(3, max(1.0, min(7.0, remaining))), data=data)
             if r.status_code != 200:
                 last_err = f"HTTP {r.status_code}"
                 continue
