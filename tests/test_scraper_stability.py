@@ -99,3 +99,18 @@ def test_frontend_polling_cannot_pile_up_or_die_on_one_slow_poll():
     assert "live update dobara try kar raha hoon" in html
     assert "catch(e=>{clearInterval(scrTimer);document.getElementById('scrStatus')" not in html
     assert "timeoutMs:15000" in html  # blog check-sites, backend cap 12s
+
+
+def test_deob_large_page_fast_and_obfuscation_kept():
+    # Regression: "x at y dot com" regex ek bari page par ~2s CPU
+    # leta tha; 8 workers par poora Client job jam ho jata tha.
+    import time
+    from app.scraper import _deob, _extract
+    big = ("<html><body>" + "<p>some words at home dot com stuff</p>" * 4000
+           + "<p>info [at] acme [dot] com</p></body></html>")
+    t0 = time.time()
+    out = _deob(big)
+    assert time.time() - t0 < 1.0
+    assert "info@acme.com" in out
+    assert "info@acme.com" in _extract(
+        "<p>Mail: info [at] acme [dot] com, sales at acme dot io</p>", "acme.com")
