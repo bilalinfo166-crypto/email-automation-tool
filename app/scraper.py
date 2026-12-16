@@ -16,7 +16,7 @@ from .domain_filters import domain_host, is_free_blog_domain
 
 urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 
-DOMAIN_BUDGET = 42    # max seconds per domain. Most sites that have a public
+DOMAIN_BUDGET = 30    # max seconds per domain. Most sites that have a public
                       # email give it up on the homepage or /contact within a
                       # few seconds; sites that burn the full budget almost
                       # never have one. Lowering 18->11 roughly doubles
@@ -157,7 +157,35 @@ def _cfe(enc):
         r=int(enc[:2],16); return "".join(chr(int(enc[i:i+2],16)^r) for i in range(2,len(enc),2))
     except: return None
 
+_DEOB_MARKER = re.compile(
+    r"(?i)(\[\s*at\s*\]|\(\s*at\s*\)|\{\s*at\s*\}|\s-at-\s|\s+at\s+"
+    r"|\[\s*dot\s*\]|\(\s*dot\s*\)|\s-dot-\s|\s+dot\s+|＠|\\u0040)")
+
 def _deob(t):
+    # Bari HTML par poori deobfuscation chalana CPU kha jata tha: ek
+    # 170KB page par sirf "x at y dot com" wala regex ~1.9s leta tha,
+    # aur 8 workers ke saath GIL jam hokar poora job ruk jata tha
+    # (load hota rehta, emails nahi nikalte). Ab lambi input mein
+    # sirf un windows par kaam hota hai jahan obfuscation marker hai;
+    # marker hi na ho to input waisa hi wapas.
+    if len(t) > 20000:
+        windows, seen_w = [], set()
+        # Bracket wale marker ([at]/[dot]) asal obfuscation hote
+        # hain — pehle wo, phir aam " at "/" dot " wale, warna
+        # page ke aam jumle asal email ko cap se bahar kar dete.
+        markers = list(_DEOB_MARKER.finditer(t))
+        markers.sort(key=lambda m: 0 if any(c in m.group(0) for c in "[({") else 1)
+        for m in markers:
+            w = t[max(0, m.start() - 90):m.end() + 90]
+            if w in seen_w:
+                continue
+            seen_w.add(w)
+            windows.append(w)
+            if len(windows) >= 120:
+                break
+        if not windows:
+            return t
+        return _deob("\n".join(windows))
     t=unquote(t)
     t=html_mod.unescape(t)
     t=re.sub(r"\s*[\[\(\{<]\s*at\s*[\]\)\}>]\s*","@",t,flags=re.I)
@@ -170,7 +198,7 @@ def _deob(t):
     t=re.sub(r"\s*-dot-\s*",".",t,flags=re.I)
     t=t.replace("\uff20","@").replace("[at]","@").replace("(at)","@").replace("{at}","@")
     t=t.replace("[dot]",".").replace("(dot)",".").replace("{dot}",".")
-    t=re.sub(r"([a-z0-9._%+\-]+)\s+at\s+([a-z0-9\-]+)\s+dot\s+([a-z]{2,24})",
+    t=re.sub(r"(?<![a-z0-9._%+\-])([a-z0-9][a-z0-9._%+\-]{0,30})\s+at\s+([a-z0-9\-]{1,30})\s+dot\s+([a-z]{2,24})\b",
              r"\1@\2.\3",t,flags=re.I)
     t=re.sub(r"\\u0040","@",t,flags=re.I)
     return t
@@ -253,8 +281,18 @@ def _get2(url, to=None):
     # Global cap asal mein lagao — pehle semaphore bana tha lekin use hi
     # nahi hota tha, 8 domains x 2 pages + article workers network/DNS
     # saturate karke homepage timeout karwa dete thay.
-    with _FETCH_SEM:
+    # Acquire par timeout lazmi hai: bina timeout ke chhode hue
+    # (abandoned) fetch threads queue mein khade rehte thay, phir
+    # baad mein slot lekar bekaar pages fetch karte thay — asal
+    # kaam ki requests un ke peeche phansi rehti thi aur job
+    # load hota rehta tha, emails nahi nikalte thay.
+    wait = max(1.0, min(float(to or PAGE_TIMEOUT), 5.0))
+    if not _FETCH_SEM.acquire(timeout=wait):
+        return (None, "timeout")
+    try:
         return _get2_impl(url, to)
+    finally:
+        _FETCH_SEM.release()
 
 
 def _is_challenge(html_text):
@@ -305,19 +343,21 @@ def _extract(html_text, root=None):
                 and re.fullmatch(r"[a-z-]+(\.[a-z-]+)*\.[a-z]{2,24}", _d)
                 and _d.rsplit(".",1)[-1] in VALID_TLDS):
             found.add(cand)
-    # BeautifulSoup
+    # Visible text — regex strip, BeautifulSoup nahi. BS4 parse ek
+    # 170KB page par ~1.5s CPU leta tha; 8 workers par yahi poora
+    # job jam kar deta tha. Tag-strip wahi text ~0.01s mein deta hai.
     try:
-        soup=BeautifulSoup(html_text,"html.parser")
-        text=soup.get_text("\n",strip=True)
+        text=re.sub(r"(?is)<(script|style|noscript)[^>]*>.*?</\1>"," ",html_text)
+        text=re.sub(r"(?s)<[^>]+>","\n",text)
+        text=html_mod.unescape(text)
         found|=set(EMAIL_RE.findall(text))
         found|=set(EMAIL_RE.findall(_deob(text)))
         # JSON-LD
-        for sc in soup.find_all("script",type="application/ld+json"):
-            if sc.string: found|=set(EMAIL_RE.findall(sc.string))
+        for sc in re.findall(r'(?is)<script[^>]*type=["\']application/ld\+json["\'][^>]*>(.*?)</script>', html_text):
+            found|=set(EMAIL_RE.findall(sc))
         # Meta tags
-        for tag in soup.find_all("meta"):
-            v=tag.get("content","")
-            if v: found|=set(EMAIL_RE.findall(_deob(v)))
+        for v in re.findall(r'(?i)<meta[^>]*content=["\']([^"\']+)["\']', html_text):
+            found|=set(EMAIL_RE.findall(_deob(v)))
         # data-email attrs — regex se, har tag scan karna CPU kha jata tha
         for m in re.findall(r'data-[a-z-]*email[a-z-]*=["\']([^"\']+)["\']', html_text, re.I):
             found|=set(EMAIL_RE.findall(_deob(m)))
@@ -406,6 +446,19 @@ def _conf(src):
     if p in ("","/"): return "medium"
     return "low"
 
+_ANCHOR_RE = re.compile(
+    r'(?is)<a\b[^>]*?href\s*=\s*["\']([^"\']+)["\'][^>]*>(.*?)</a>')
+
+def _anchors(html_text):
+    """(href, link_text) pairs via regex — BeautifulSoup parse har
+    page par ~0.4-1.5s CPU leta tha aur workers jam ho jate thay."""
+    out = []
+    for href, inner in _ANCHOR_RE.findall(html_text or ""):
+        txt = re.sub(r"(?s)<[^>]+>", " ", inner)
+        out.append((html_mod.unescape(href).strip(), txt))
+    return out
+
+
 def _sigs(pages, homepage_html=None, base=""):
     """Detect signals from loaded pages + homepage links (so completed sites also show signals)."""
     s={}
@@ -418,11 +471,9 @@ def _sigs(pages, homepage_html=None, base=""):
     # Also scan homepage links (header/footer/nav) for signals even if we didn't load those pages
     if homepage_html and base:
         try:
-            soup=BeautifulSoup(homepage_html,"html.parser")
-            for a in soup.find_all("a",href=True):
-                href=a["href"].strip()
+            for href, link_text in _anchors(homepage_html):
                 full=urljoin(base,href)
-                txt=(href+" "+a.get_text(" ")).lower()
+                txt=(href+" "+link_text).lower()
                 if any(k in txt for k in ["write-for-us","guest-post","contribute","submit a post"]):
                     if "write_for_us_page" not in s: s["write_for_us_page"]=full
                 if any(k in txt for k in ["advertise","advertising","sponsor","media kit"]):
@@ -435,21 +486,19 @@ def _sigs(pages, homepage_html=None, base=""):
     return s
 
 def _discover(base,root,html_text):
-    soup=BeautifulSoup(html_text,"html.parser")
     hints=["contact","about","team","blog","write-for-us","guest-post","advertise",
            "privacy","terms","legal","press","media","editorial","imprint","disclaimer",
            "support","help","partnerships","cookie","author","people","staff",
            "leadership","founder","contributor","work-with-us","collaborate",
            "sponsored","get-in-touch","reach-us","company"]
     pages=[]
-    for a in soup.find_all("a",href=True):
-        href=a["href"].strip()
+    for href, raw_text in _anchors(html_text):
         if not href or href.startswith(("#","mailto:","tel:","javascript:")): continue
         full=urljoin(base,href)
         h=urlparse(full).netloc.lower()
         if _blocked(h) or not _same(root,full): continue
         url_path=urlparse(full).path.lower()
-        link_text=a.get_text(" ").lower()
+        link_text=raw_text.lower()
         combined=url_path+" "+link_text+" "+href.lower()
         if any(k in combined for k in hints):
             clean=full.split("#")[0].split("?")[0]
@@ -585,32 +634,37 @@ def _classify_site(html_text, base_url):
                               "weak":["service","professional","client"]},
     }
 
-    try:
-        soup = BeautifulSoup(html_text, "html.parser")
-    except:
-        return ("Unknown", 0)
+    # Regex signals — BeautifulSoup parse client mode mein har site
+    # par ~1.5s CPU leta tha, workers jam ho jate thay.
+    def _txt(fragment):
+        return html_mod.unescape(
+            re.sub(r"(?s)<[^>]+>", " ", fragment or "")).lower()
 
-    # Extract signals with different weights
-    title = (soup.title.string or "").lower() if soup.title else ""
+    m = re.search(r"(?is)<title[^>]*>(.*?)</title>", html_text or "")
+    title = _txt(m.group(1)) if m else ""
     meta_desc = ""
-    for tag in soup.find_all("meta", attrs={"name": re.compile(r"description", re.I)}):
-        meta_desc = (tag.get("content", "") or "").lower()
-    h1 = " ".join(h.get_text(" ", strip=True).lower() for h in soup.find_all("h1")[:3])
+    for tag in re.findall(r"(?i)<meta[^>]*>", html_text or ""):
+        if re.search(r'(?i)name\s*=\s*["\'][^"\']*description', tag):
+            cm = re.search(r'(?i)content\s*=\s*["\']([^"\']*)["\']', tag)
+            if cm:
+                meta_desc = cm.group(1).lower()
+    h1 = " ".join(_txt(h) for h in
+                  re.findall(r"(?is)<h1[^>]*>(.*?)</h1>", html_text or "")[:3])
 
     # JSON-LD type
     jsonld_type = ""
-    for sc in soup.find_all("script", type="application/ld+json"):
-        if sc.string:
-            for t in re.findall(r'"@type"\s*:\s*"([^"]+)"', sc.string):
-                jsonld_type += " " + t.lower()
+    for sc in re.findall(r'(?is)<script[^>]*type=["\']application/ld\+json["\'][^>]*>(.*?)</script>', html_text or ""):
+        for t in re.findall(r'"@type"\s*:\s*"([^"]+)"', sc):
+            jsonld_type += " " + t.lower()
 
     # Nav links text
     nav_text = ""
-    for nav in soup.find_all(["nav", "header", "footer"]):
-        nav_text += " " + nav.get_text(" ", strip=True).lower()
+    for nav in re.findall(r"(?is)<(nav|header|footer)\b[^>]*>(.*?)</\1>", html_text or ""):
+        nav_text += " " + _txt(nav[1])
 
     # Body text (first 3000 chars for speed)
-    body = soup.get_text(" ", strip=True).lower()[:3000]
+    _body_html = re.sub(r"(?is)<(script|style|noscript)[^>]*>.*?</\1>", " ", html_text or "")
+    body = _txt(_body_html)[:3000]
 
     # URL keywords
     url_text = base_url.lower()
@@ -756,7 +810,7 @@ def _fetch_many(urls, budget_fn, max_workers=4):
     urls = [u for u in dict.fromkeys(urls) if u]
     if not urls or budget_fn() <= 1:
         return out
-    deadline = time.time() + min(budget_fn(), 18)
+    deadline = time.time() + min(budget_fn(), 12)
     def _one(u):
         remain = deadline - time.time()
         if remain <= 1:
@@ -766,8 +820,8 @@ def _fetch_many(urls, budget_fn, max_workers=4):
             h, why = _get2(u, min(PAGE_TIMEOUT_QUICK, deadline - time.time()))
         return u, h
     ex = ThreadPoolExecutor(max_workers=min(max_workers, len(urls)))
+    futs = [ex.submit(_one, u) for u in urls]
     try:
-        futs = [ex.submit(_one, u) for u in urls]
         for f in as_completed(futs, timeout=max(1, deadline - time.time())):
             try:
                 u, h = f.result()
@@ -776,7 +830,17 @@ def _fetch_many(urls, budget_fn, max_workers=4):
             if h:
                 out[u] = h
     except Exception:
-        pass
+        # Deadline par jo pages aa chuke hain wo phenkna nahi —
+        # contact page aksar bilkul akhri lamhe mein aata tha aur
+        # email haath se nikal jata tha.
+        for f in futs:
+            if f.done() and not f.cancelled():
+                try:
+                    u, h = f.result()
+                except Exception:
+                    continue
+                if h:
+                    out[u] = h
     finally:
         ex.shutdown(wait=False, cancel_futures=True)
     return out
@@ -792,9 +856,7 @@ def _social_links(base, html_text):
     Kai chhoti sites email sirf wahan public rakhti hain."""
     out = []
     try:
-        soup = BeautifulSoup(html_text, "html.parser")
-        for a in soup.find_all("a", href=True):
-            href = a["href"].strip()
+        for href, _txt in _anchors(html_text):
             if not href.startswith("http"):
                 continue
             host = urlparse(href).netloc.lower().replace("www.", "")
