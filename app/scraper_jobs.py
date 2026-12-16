@@ -430,7 +430,12 @@ def _scrape_with_retry(domain: str, mode: str = "vendor") -> dict:
         try:
             result = scraper.extract_domain(domain, mode=mode)
             status = result.get("status", "")
-            if ("not reachable" in status or "timed out" in status) and attempt == 0:
+            # Poora budget jala kar fail hui site ko foran dobara
+            # scrape karna time double kar deta tha; retry round
+            # baad mein wese hi try karega. Sirf jaldi fail hui
+            # (transient) site foran retry karo.
+            if (("not reachable" in status or "timed out" in status)
+                    and attempt == 0 and result.get("elapsed", 0) < 10):
                 continue
             return result
         except Exception as e:
@@ -554,7 +559,10 @@ def _run(job_id: int):
                 _submit_next()
 
             completed_since_update = 0
-            update_every = 10 if len(ids) > 500 else 3
+            # Live counters har completion par — warna UI par done/
+            # emails dair tak purane nazar aate thay aur lagta tha
+            # job load hi ho raha hai, kuch nikal nahi raha.
+            update_every = 10 if len(ids) > 1000 else 1
 
             while futures:
                 # Wait for whichever workers have finished, then handle them all.
